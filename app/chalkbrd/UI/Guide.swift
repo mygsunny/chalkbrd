@@ -18,7 +18,8 @@ struct Guide: View {
             }
             HStack(alignment: .top, spacing: 26) {
                 card("Say it") {
-                    Bubble("A cat, please!", ink).position(x: 78, y: 40)
+                    drawing("kid", height: 112).position(x: 58, y: 105)
+                    Bubble("A cat, please!", ink).position(x: 96, y: 18)
                     arrow.position(x: 138, y: 104)
                     drawing("cat", height: 138).position(x: 216, y: 92)
                 }
