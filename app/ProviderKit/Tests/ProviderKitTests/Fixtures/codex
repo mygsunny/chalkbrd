@@ -1,0 +1,209 @@
+#!/usr/bin/python3
+"""A scripted stand-in for `codex`. FAKE holds flags for the whole process; the text of a turn picks what that turn does."""
+import json, os, signal, subprocess, sys, threading, time
+
+FLAGS = os.environ.get("FAKE", "").split(",")
+LOG = os.environ["FAKE_LOG"]
+lock = threading.Lock()
+
+def log(kind, value):
+    with open(LOG, "a") as f: f.write(json.dumps({"kind": kind, "pid": os.getpid(), "value": value}) + "\n")
+
+if sys.argv[1:] == ["features", "list"]:
+    if "nofeatures" in FLAGS: sys.exit(2)
+    if "lingering" in FLAGS: subprocess.Popen(["/bin/sleep", "20"]); time.sleep(20)
+    print("shell_tool                 stable             true")
+    print("plugins                    under development  false")
+    print("js_repl                    removed            false")
+    print("fast_mode                  stable             true")
+    sys.exit(0)
+
+restarted = os.path.exists(LOG)
+log("start", {"args": sys.argv[1:], "env": sorted(os.environ), "cwd": os.getcwd(), "files": os.listdir(".")})
+if "stubborn" in FLAGS: signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if "lastwords" in FLAGS:
+    os.close(1); time.sleep(0.1); sys.stderr.write("cannot start: the reason\n"); sys.exit(3)
+if "broken" in FLAGS:
+    sys.stderr.write("cannot start for someone@example.com\n"); sys.exit(3)
+
+def out(message, split=False):
+    data = (json.dumps(message, ensure_ascii=False) + "\n").encode()
+    with lock:
+        if split:
+            for b in data:
+                sys.stdout.buffer.write(bytes([b])); sys.stdout.buffer.flush()
+        else:
+            sys.stdout.buffer.write(data); sys.stdout.buffer.flush()
+
+def note(method, **params): out({"method": method, "params": params})
+
+threads = totals = 0
+initialized = False
+
+def start_item(t, id, phase=None, type="agentMessage"): note("item/started", item={"type": type, "id": id, "text": "", "phase": phase}, **t)
+def delta(t, id, text): out({"method": "item/agentMessage/delta", "params": {"itemId": id, "delta": text, **t}}, split="é" in text)
+def finish_item(t, id, text, phase=None): note("item/completed", item={"type": "agentMessage", "id": id, "text": text, "phase": phase}, **t)
+def message(t, id, text, phase=None):
+    start_item(t, id, phase)
+    for i in range(0, len(text), 5): delta(t, id, text[i:i + 5])
+    finish_item(t, id, text, phase)
+def end(t, status="completed", error=None):
+    note("turn/completed", threadId=t["threadId"], turn={"id": t["turnId"], "items": [], "status": status, "error": error})
+def error(t, info, retry, text="it broke for someone@example.com"):
+    note("error", error={"message": text, "codexErrorInfo": info, "additionalDetails": None}, willRetry=retry, **t)
+
+def usage(t):
+    global totals
+    totals += 100
+    u = {"totalTokens": totals, "inputTokens": totals, "cachedInputTokens": 0, "outputTokens": 0, "reasoningOutputTokens": 0}
+    note("thread/tokenUsage/updated", tokenUsage={"total": u, "last": u, "modelContextWindow": None}, **t)
+
+ANSWER = '{"parts":["é","two"]}'
+
+def turn(id, text, t):
+    reply = lambda: out({"id": id, "result": {"turn": {"id": t["turnId"], "items": [], "status": "inProgress", "error": None}}})
+    if text == "early":
+        note("turn/started", threadId=t["threadId"], turn={"id": t["turnId"]})
+        message(t, "m", ANSWER, "final_answer"); usage(t); end(t); time.sleep(0.1); reply(); return
+    if text == "late-reply":
+        time.sleep(0.4); reply(); return
+    if text == "rejected":
+        out({"id": id, "error": {"code": -32600, "message": "bad effort"}}); return
+    if text == "no-reply": return
+    reply()
+    note("turn/started", threadId=t["threadId"], turn={"id": t["turnId"]})
+    if text in ("wait", "hang", "wait-usage"):
+        start_item(t, "m"); delta(t, "m", "{"); return
+    if text == "slow": start_item(t, "m"); time.sleep(1.5)
+    if text == "crash":
+        start_item(t, "m"); delta(t, "m", "{"); time.sleep(0.05); os._exit(9)
+    if text == "retry":
+        start_item(t, "a"); delta(t, "a", '{"par')
+        error(t, {"responseStreamDisconnected": {"httpStatusCode": None}}, True); time.sleep(0.1)
+        message(t, "b", ANSWER)
+    elif text == "retry-same-id":
+        start_item(t, "a"); delta(t, "a", '{"par'); error(t, "serverOverloaded", True); message(t, "a", ANSWER)
+    elif text == "no-deltas": finish_item(t, "m", ANSWER)
+    elif text == "lost-delta": start_item(t, "m"); delta(t, "m", ANSWER[:6]); finish_item(t, "m", ANSWER)
+    elif text == "unknown":
+        note("thing/never/seen", strange=[1, {"x": None}], **t)
+        out({"method": "no/params"}); out([1, 2]); out("text")
+        with lock: sys.stdout.write("not json at all\n"); sys.stdout.flush()
+        start_item(t, "r", type="reasoning"); start_item(t, "z", type="brandNewItem")
+        note("item/agentMessage/delta", threadId=t["threadId"], turnId="another-turn", itemId="q", delta="WRONG")
+        note("item/agentMessage/delta", threadId="another-thread", turnId=t["turnId"], itemId="q", delta="WRONG")
+        message(t, "c", "I will now think.", "commentary"); message(t, "m", ANSWER, "a_new_phase")
+    elif text == "two-messages": message(t, "n", "draft"); message(t, "m", ANSWER, "final_answer"); message(t, "o", "bye")
+    elif text == "reroute":
+        note("model/rerouted", fromModel="m-large", toModel="m-safe", reason="somethingNew", **t)
+        note("model/safetyBuffering/updated", model="m-safe", useCases=[], reasons=[], showBufferingUi=True, fasterModel=None, **t)
+        message(t, "m", ANSWER)
+    elif text == "ask":
+        for i, m in enumerate(["item/commandExecution/requestApproval", "execCommandApproval", "mcpServer/elicitation/request", "item/tool/call", "brand/new"]):
+            out({"id": f"s{i}", "method": m, "params": t})
+        time.sleep(0.2); message(t, "m", ANSWER)
+    elif text == "tool": start_item(t, "x", type="commandExecution"); return
+    elif text == "sub-agent": start_item(t, "x", type="subAgentActivity"); return
+    elif text == "tool-done": note("item/completed", item={"type": "webSearch", "id": "x"}, **t); return
+    elif text == "empty": pass
+    elif text == "half-failed":
+        start_item(t, "m"); delta(t, "m", "{"); error(t, "usageLimitExceeded", False)
+        end(t, "failed", {"message": "limit", "codexErrorInfo": "usageLimitExceeded", "additionalDetails": None}); return
+    elif text == "error-only": error(t, "serverOverloaded", False); return
+    elif text.startswith("fail:"):
+        end(t, "failed", {"message": "for someone@example.com", "codexErrorInfo": json.loads(text[5:]), "additionalDetails": None}); return
+    else: message(t, "m", ANSWER, "final_answer")
+    usage(t); end(t)
+
+texts = {}
+
+def handle(m):
+    global threads, initialized
+    if "method" not in m: return log("reply", m)
+    id, method, p = m.get("id"), m["method"], m.get("params") or {}
+    log("call", m)
+    if method == "initialized": initialized = True; return
+    ok = lambda r: out({"id": id, "result": r})
+    if method != "initialize" and not initialized: return out({"id": id, "error": {"code": -32600, "message": "Not initialized"}})
+    if method == "initialize":
+        if "slowstart" in FLAGS or "slowrestart" in FLAGS and restarted: time.sleep(0.5)
+        if "badinit" in FLAGS: time.sleep(0.2); return out({"id": id, "error": {"code": -32600, "message": "bad client"}})
+        ok({"userAgent": "fake/9.9.9 (test)", "codexHome": "/x"})
+        if "shortlived" in FLAGS: os._exit(0)
+    elif method == "account/read":
+        if "crashaccount" in FLAGS: os._exit(9)
+        if "badaccount" in FLAGS: return out({"id": id, "error": {"code": -32603, "message": "cannot read the account"}})
+        ok({"requiresOpenaiAuth": True, "account": None if "signedout" in FLAGS or 'model_provider="openai"' not in sys.argv else {"type": "apiKey"} if "apikey" in FLAGS else
+            {"type": "chatgpt", "email": "someone@example.com", "planType": "plan_from_the_future"}})
+    elif method == "model/list":
+        if "slowmodels" in FLAGS: threading.Timer(0.6, ok, [{"data": [], "nextCursor": None}]).start(); return
+        second = p.get("cursor") == "page2"
+        ok({"data": [{"id": "b" if second else "a", "model": "m-small" if second else "m-large", "displayName": "Small" if second else "Large",
+                      "description": "d", "hidden": False, "isDefault": not second, "defaultReasoningEffort": "low", "futureField": 1,
+                      "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "l"}, {"reasoningEffort": "galactic", "description": "g"}],
+                      "serviceTiers": [{"id": "priority", "name": "Fast", "description": "f"}]},
+                     {"id": "h", "model": "m-hidden", "displayName": "H", "hidden": True}], "nextCursor": None if second else "page2"})
+    elif method == "account/rateLimits/read":
+        w = {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 4102444800}
+        ok({"ordinaryUsageAllowed": False, "rateLimits": {}, "rateLimitsByLimitId": {"codex": {"limitId": "codex", "primary": w, "secondary": None,
+            "credits": {"hasCredits": False}}}})
+        note("account/rateLimits/updated", rateLimits={"limitId": "codex", "primary": None, "secondary": {"usedPercent": 7}, "limitName": "Codex"})
+    elif method == "config/read":
+        if "noconfig" in FLAGS: out({"id": id, "error": {"code": -32601, "message": "gone"}})
+        else: ok({"config": {"mcp_servers": {"node_repl": {"command": "x"}, "my.server": {"url": "y"}}}})
+    elif method == "mcpServerStatus/list": ok({"data": [{"name": "from-status"}], "nextCursor": None})
+    elif method == "thread/start":
+        threads += 1
+        r = {"thread": {"id": f"t{threads}", "ephemeral": True, "path": None}, "model": p["model"], "modelProvider": "openai", "cwd": p["cwd"],
+             "approvalPolicy": "never", "sandbox": {"type": "readOnly", "networkAccess": False}, "instructionSources": []}
+        if "persistent" in FLAGS: r["thread"]["ephemeral"] = False
+        if "writable" in FLAGS: r["sandbox"] = {"type": "workspaceWrite", "networkAccess": False}
+        if "instructions" in FLAGS: r["instructionSources"] = ["/Users/x/AGENTS.md"]
+        if "otherprovider" in FLAGS: r["modelProvider"] = "my-proxy"
+        if "othermodel" in FLAGS: r["model"] = "m-other"
+        ok(r)
+    elif method == "turn/start":
+        t = {"threadId": p["threadId"], "turnId": f"u{id}"}
+        texts[t["turnId"]] = p["input"][0]["text"]
+        threading.Thread(target=turn, args=(id, p["input"][0]["text"], t), daemon=True).start()
+    elif method == "turn/interrupt":
+        ok({})
+        if texts.get(p["turnId"]) == "wait-usage": usage(p)
+        if texts.get(p["turnId"]) != "hang": end(p, "interrupted")
+    elif method == "account/login/start":
+        done = lambda good, err=None: note("account/login/completed", loginId="L1", success=good, error=err)
+        if "fastlogin" in FLAGS: done(True)
+        if p["type"] == "chatgptDeviceCode": ok({"type": p["type"], "loginId": "L1", "verificationUrl": "https://auth.openai.com/codex/device", "userCode": "ABCD-1234"})
+        else: ok({"type": "chatgpt", "loginId": "L1", "authUrl": "https://auth.openai.com.evil.test/a" if "badlogin" in FLAGS else "https://auth.openai.com/oauth/authorize?x=1"})
+        if "goodlogin" in FLAGS: threading.Timer(0.15, done, [True]).start()
+        if "deniedlogin" in FLAGS: threading.Timer(0.15, done, [False, "denied"]).start()
+    elif method == "account/login/cancel": ok({"status": "canceled"})
+    elif method == "thread/realtime/start" and "oldcodex" not in FLAGS:
+        t = {"threadId": p["threadId"]}
+        answer = lambda: note("thread/realtime/sdp", sdp="answer to " + p["transport"]["sdp"], **t)
+        if "earlysdp" in FLAGS: answer()
+        ok({})
+        if "voicelimit" in FLAGS: return note("thread/realtime/error", message="You have reached your usage limit.", **t)
+        if "nosdp" in FLAGS: return
+        note("thread/realtime/started", realtimeSessionId="r", version="v3", **t)
+        if "earlysdp" not in FLAGS: answer()
+    elif method == "thread/realtime/appendText":
+        t = {"threadId": p["threadId"]}
+        ok({})
+        if p["text"] == "crash": os._exit(9)
+        if p["text"] == "turn": return note("turn/started", turn={"id": "v1"}, **t)
+        if p["text"] == "tool": return note("item/started", turnId="v1", item={"type": "commandExecution", "id": "x"}, **t)
+        if p["text"] == "ask": return out({"id": "s0", "method": "item/tool/call", "params": t})
+        if p["text"] == "hang up": return note("thread/realtime/closed", reason="transport_closed", **t)
+        note("thread/realtime/transcript/delta", role="user", delta="WRONG", **t)
+        note("thread/realtime/transcript/delta", role="assistant", delta="WRONG", threadId="another")
+        for word in p["text"].split(" "): note("thread/realtime/transcript/delta", role="assistant", delta=" " + word, **t)
+        note("thread/realtime/transcript/done", role="assistant", text=p["text"], **t)
+    elif method == "thread/realtime/stop" and "stubborn" not in FLAGS: ok({})
+    elif method == "thread/unsubscribe": ok({"status": "unsubscribed"})
+    else: out({"id": id, "error": {"code": -32600, "message": f"unknown variant {method}"}})
+
+if "biglog" in FLAGS: sys.stderr.write("Bearer " + "a" * 70000 + "\nafter\n")
+sys.stderr.write("log line for someone@example.com\n"); sys.stderr.flush()
+for line in sys.stdin: handle(json.loads(line))
+while "stubborn" in FLAGS: time.sleep(1)

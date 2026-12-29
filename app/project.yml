@@ -1,0 +1,67 @@
+name: chalkbrd
+options:
+  bundleIdPrefix: com.chalkbrd
+  deploymentTarget: { macOS: "26.0" }
+  createIntermediateGroups: true
+  developmentLanguage: en
+packages:
+  ProviderKit: { path: ProviderKit }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    ARCHS: arm64
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ENABLE_HARDENED_RUNTIME: YES
+    # "Sign to Run Locally": no team, certificate or provisioning profile
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: "1.41"
+    CURRENT_PROJECT_VERSION: "141"
+targets:
+  chalkbrd:
+    type: application
+    platform: macOS
+    sources:
+      - { path: chalkbrd, excludes: [Tests, Info.plist, chalkbrd.entitlements] }
+    dependencies: [{ package: ProviderKit }]
+    settings:
+      base:
+        PRODUCT_NAME: chalkbrd
+        PRODUCT_MODULE_NAME: chalkbrd
+        PRODUCT_BUNDLE_IDENTIFIER: com.chalkbrd.app
+        ENABLE_APP_SANDBOX: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    entitlements:
+      path: chalkbrd/chalkbrd.entitlements
+      properties: { com.apple.security.device.audio-input: true }
+    info:
+      path: chalkbrd/Info.plist
+      properties:
+        CFBundleDisplayName: chalkbrd
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.education
+        LSMultipleInstancesProhibited: true
+        NSHighResolutionCapable: true
+        NSMicrophoneUsageDescription: chalkbrd listens only while you hold its keys, or after you tap them until you tap again.
+        NSSpeechRecognitionUsageDescription: What you say is turned into text, so that it can be drawn.
+  chalkbrdTests:
+    type: bundle.unit-test
+    platform: macOS
+    # The sources are compiled in, so the tests never launch the app.
+    sources:
+      - chalkbrd/Core
+      - chalkbrd/UI
+      - { path: chalkbrd/App, excludes: [main.swift, Debug.swift] }
+      - { path: chalkbrd/Tests }
+    dependencies: [{ package: ProviderKit }, { target: chalkbrd, link: false, embed: false }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, BUNDLE_LOADER: "", TEST_HOST: "" } }
+schemes:
+  chalkbrd:
+    build: { targets: { chalkbrd: all, chalkbrdTests: [test] } }
+    run: { config: Debug }
+    archive: { config: Release }
+    test: { config: Debug, targets: [chalkbrdTests] }

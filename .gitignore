@@ -1,0 +1,25 @@
+# Built or downloaded; made again from what is saved here
+build/
+backups/
+.build/
+.toolchain/
+node_modules/
+DerivedData/
+*.xcresult
+*.xcuserstate
+xcuserdata/
+.DS_Store
+# Private things never belong in the history
+.env*
+*.p12
+*.pem
+*.p8
+*.key
+*.cer
+*.mobileprovision
+*.dmg
+*.zip
+*.log
+app/chalkbrd.xcodeproj/
+try/
+samples/
