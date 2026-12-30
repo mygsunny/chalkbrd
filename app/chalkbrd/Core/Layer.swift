@@ -95,7 +95,7 @@ extension BoardPage {
     /// The room a line takes, of words also how wide they are.
     static func room(_ item: PadItem) -> CGRect {
         guard case .text(let at, let centred, let big) = item.shape else { return item.bounds }
-        let w = Double(Pad.width(item.text, Pad.font(big, item)) / Pad.wide), h = Double(Pad.font(big, item) / Pad.wide) * 1.4
+        let w = item.measured ?? Double(Pad.width(item.text, Pad.font(big, item)) / Pad.wide), h = Double(Pad.font(big, item) / Pad.wide) * 1.4
         return CGRect(x: at.x - (centred ? w / 2 : 0), y: at.y - h / 2, width: w, height: h).turned(item.turn, about: at)
     }
 
@@ -269,7 +269,7 @@ extension BoardPage {
     func only(_ id: LayerID) -> BoardPage {
         var out = self
         out.tiles = nil
-        out.title = ""
+        (out.title, out.guideKeys) = ("", nil)
         out.hidden = Set(layers.map(\.id)).subtracting([id])
         return out
     }

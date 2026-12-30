@@ -21,13 +21,35 @@ import Testing
                 var p = BoardPage()
                 p.steps = look.steps(from: -1000)
                 let ids = p.steps.map(\.id), items = p.items, frames = Pad.frames(items, width: Pad.wide, letters: style.art?.letters)
-                #expect(Set(ids).count == ids.count && ids.allSatisfy { $0 < 0 && $0 > -2000 } && p.layers.count > (style.takesHand ? 28 : 13) - (n == 2 ? 4 : 0) && p.layers.allSatisfy { !$0.name.isEmpty })
+                #expect(Set(ids).count == ids.count && ids.allSatisfy { $0 < 0 && $0 > -2000 } && p.layers.count > (style.takesHand ? 26 : 11) - (n == 2 ? 2 : 0) && p.layers.allSatisfy { !$0.name.isEmpty })
                 for l in p.layers { #expect(l.box.minX > -0.03 && l.box.maxX < 1.03 && l.box.minY > 0 && l.box.maxY < Pad.height + 0.005, "\(style) \(n) \(l.name) \(l.box)") }
                 // The frame is a little wider than what is written in it.
                 let words = items.indices.filter { !items[$0].text.isEmpty }.compactMap { i in frames[i].map { (items[i].text, $0.insetBy(dx: min($0.width / 4, 7 + $0.width * 0.09), dy: $0.height * 0.2)) } }
                 for (i, a) in words.enumerated() { for b in words[(i + 1)...] { #expect(!a.1.intersects(b.1), "\(style) \(n): \(a.0) on \(b.0)") } }
             }
         }
+    }
+    /// The keys look the same in every style and are no things: nobody can move, copy or delete them, and the words beside them leave them room.
+    @Test func theKeysStayAsTheyAre() throws {
+        let four = [("⌃", "control"), ("⌥", "option"), ("⇧", "shift"), ("⌘", "command")]
+        for style in DrawingStyle.pens + [.cutPaper, .comic, .pixel, .inkBrush, .clay, .glass, .blueprint, .anime, .chibi, .oil] {
+            for keys in [Self.keys, four] {
+                let look = look(style, keys: keys), row = look.row
+                var p = BoardPage()
+                p.steps = look.steps(from: -1000)
+                #expect(row.caps.map(\.name) == keys.map(\.1) && !p.layers.contains { $0.name.hasSuffix("key") })
+                #expect(zip(row.caps, row.caps.dropFirst()).allSatisfy { $0.at.x + $0.width / 2 < $1.at.x - $1.width / 2 })
+                let words = p.layers.filter { ["Hold", "While you hold them"].contains($0.name) }
+                #expect(words.count == 2 && words[0].box.midX < row.caps[0].at.x - row.caps[0].width / 2 && words[1].box.midX > row.caps.last!.at.x + row.caps.last!.width / 2)
+            }
+        }
+        #expect(look(.chalk).row.caps.map(\.size) == look(.clay).row.caps.map(\.size) && look(.chalk, shows: false).row.caps.isEmpty)
+        let d = desk(), c = d.center
+        #expect(c.page.guideKeys?.count == 2 && c.page.only(c.page.layers[0].id).guideKeys == nil)
+        c.listen(.held)
+        #expect(c.page.guideKeys == nil)
+        c.stopListening("")
+        #expect(c.page.guideKeys?.count == 2)
     }
     @Test func theFiguresCanBePosed() throws {
         let d = desk(), c = d.center
@@ -119,9 +141,14 @@ import Testing
         #expect(c.page.isGuide && c.board.isEmpty)
     }
     @Test func itFollowsTheStyleAndTheSettings() throws {
-        let d = desk(), c = d.center, pens = c.page.items
-        c.setStyle(.crayon)
+        let d = desk(), c = d.center
+        c.setStyle(.finePen)
+        let pens = c.page.items
+        c.setStyle(.wobbly)
         #expect(c.page.items == pens)
+        // A chalk is as thick everywhere, and has lines of its own.
+        c.setStyle(.chalk)
+        #expect(c.page.isGuide && c.page.items != pens)
         c.setStyle(.comic)
         #expect(c.page.isGuide && c.page.items != pens && c.page.items.contains { $0.paint != nil })
         c.guide = { self.look($0, grid: $1, shows: false) }
@@ -145,6 +172,14 @@ import Testing
         #expect(p.items[0].size == 2 && abs(b.width / a.width - 2) < 0.1 && abs(b.height / a.height - 2) < 0.01 && abs(b.midX - a.midX) < 0.001)
         p.transform(.step(1), by: CGPoint(x: 0.1, y: 0))
         #expect(p.items[0].size == 2)
+    }
+    /// The words of the instructions have a frame that fits them, and it grows with them.
+    @Test func framesFitTheWords() throws {
+        let d = desk(), c = d.center, id = try at(c, "Title").id, a = try at(c, "Title").box
+        #expect(a.minX > 0.3 && a.maxX < 0.7)
+        c.select(id); c.moveChosen(by: .zero, scale: 1.4)
+        let b = try at(c, "Title").box
+        #expect(abs(b.width / a.width - 1.4) < 0.05)
     }
     /// A copy on the grid begins no scene, and a request that waits keeps its blank page.
     @Test func nothingOfItIsLeftBehind() async throws {

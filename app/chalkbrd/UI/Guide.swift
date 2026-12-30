@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// The keys to hold, as they look on the keyboard, drawn by hand. They are the same in every style, behind the things on the page.
+struct GuideKeys: View {
+    let keys: [GuideLook.Cap], ink: Color, width: CGFloat
+    var body: some View {
+        ForEach(keys, id: \.self) { key in
+            let s = key.size * width, edge = RoundedRectangle(cornerRadius: 9 * s)
+            HStack(spacing: 7 * s) {
+                if key.symbol != key.name { Text(key.symbol).font(.system(size: 19 * s, weight: .semibold)) }
+                Handwriting.shared.text(key.name, 20 * s)
+            }
+            .fixedSize().frame(width: key.width * width, height: 40 * s)
+            .background { edge.stroke(ink.opacity(0.4), lineWidth: 2.2 * s).offset(y: 3.5 * s); edge.fill(ink.opacity(0.07)); edge.stroke(ink, lineWidth: 2.2 * s) }
+            .foregroundStyle(ink).position(x: key.at.x * width, y: key.at.y * width)
+        }.accessibilityHidden(true)
+    }
+}
+
 /// Two arrows on an empty page to what waits at its edges: the pages on the left, the things on the page on the right.
 struct SideHints: View {
     let ink: Color, scale: CGFloat

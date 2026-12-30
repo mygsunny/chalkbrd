@@ -43,6 +43,8 @@ nonisolated struct PadItem: Codable, Equatable {
     var solid: Bool?
     /// Part of a chart: it stays exactly where it is, and words get no more than this width.
     var room: Double?
+    /// How wide its words really are, where that is known; otherwise it is guessed from the letters. Nil in what was saved before.
+    var measured: Double?
     /// The figures of the chart that begins with this, as they came.
     var chart: String?
     /// Any piece of a chart, its axes and lines as well.
@@ -100,7 +102,7 @@ nonisolated struct PadItem: Codable, Equatable {
         var out = self
         // A broad brush is broader when what it painted is made larger.
         if let s = paint?.size { out.paint?.size = s * k }
-        if let s = size { out.size = s * k }
+        if let s = size { out.size = s * k; out.measured = measured.map { $0 * k } }
         if let p = limb?.pivot { out.limb?.pivot = on(p) }
         if let p = face?.pivot { out.face?.pivot = on(p) }
         if !keepsTrace { (out.replaces, out.moved, out.erases, out.grown) = (nil, nil, nil, nil) }
@@ -598,7 +600,7 @@ nonisolated enum Pad {
                 out.append(f)
             case .text(let at, let centred, let big) where item.turn != nil || item.size != nil:
                 // Turned by hand it stays exactly where it was put.
-                let w = min(wide(item.text, font(big, item)), item.room.map { $0 * width } ?? .infinity), h = font(big, item) * 1.4 * tall(item.text), f = CGRect(x: at.x * width - (centred ? w / 2 : 0), y: at.y * width - h / 2, width: w, height: h), room = f.turned(item.turn, about: CGPoint(x: at.x * width, y: at.y * width))
+                let w = min(item.measured.map { $0 * width } ?? wide(item.text, font(big, item)), item.room.map { $0 * width } ?? .infinity), h = font(big, item) * 1.4 * tall(item.text), f = CGRect(x: at.x * width - (centred ? w / 2 : 0), y: at.y * width - h / 2, width: w, height: h), room = f.turned(item.turn, about: CGPoint(x: at.x * width, y: at.y * width))
                 all.append((room, out.count))
                 inks.append((room, out.count))
                 out.append(f)

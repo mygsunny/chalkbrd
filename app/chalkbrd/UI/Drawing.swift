@@ -165,6 +165,7 @@ struct StillPage: View {
             if isGround {
                 PaperView(paper: paper, style: style, k: k)
                 if let tiles = page.tiles { TileGrounds(tiles: tiles, paper: paper, k: k) }
+                if let keys = page.guideKeys { GuideKeys(keys: keys, ink: style.isDarkGround ? Shade.chalk.color : paper.ink, width: width) }
             }
             ForEach(pieces, id: \.self) { piece in
                 if case .photo(let id) = piece, let p = page.photos.first(where: { $0.id == id }) { PhotoPrint(image: photo(p.file), k: k, isPage: p.isPage == true).frame(width: p.box.width * width, height: p.box.height * width).modifier(Posed(photo: p)).position(x: p.box.midX * width, y: p.box.midY * width) }
@@ -274,7 +275,8 @@ struct PageView: View {
     /// What VoiceOver says of it: the instructions are read as a whole.
     private var spoken: String {
         guard page.isGuide else { return page.title.isEmpty ? "Page" : "Page: \(page.title)" }
-        let words: [String] = page.items.map(\.text).filter { !$0.isEmpty }
+        var words: [String] = page.items.map(\.text).filter { !$0.isEmpty }
+        if let keys = page.guideKeys, let i = words.firstIndex(of: "Hold") { words[i] = "Hold " + keys.map(\.name).joined(separator: " and ") }
         return "How it works. " + words.joined(separator: ". ")
     }
 
@@ -295,6 +297,7 @@ struct PageView: View {
         let tiles = page.tiles.map { all in all.filter { t in page.steps.contains { $0.tile == t.id } } }, papers = page.papers(style), tileOf = page.isStoryboard ? Dictionary(page.steps.compactMap { s in s.tile.map { (s.id, $0) } }) { $1 } : [:], shades = page.shades
         ZStack(alignment: .topLeading) {
             if let tiles { TileGrounds(tiles: tiles, paper: paper, k: k, showsFree: true, isGuided: page.isEmpty && !center.isBusy && center.hearing == .none && !isDrawing) }
+            if let keys = page.guideKeys { GuideKeys(keys: keys, ink: style.isDarkGround ? Shade.chalk.color : paper.ink, width: width) }
             Group {
             // In their own order, also a line that was begun ahead of its turn: what comes later lies on top. What was moved or recoloured keeps its layer.
             ForEach(order.filter { if case .line(let i) = $0 { shown(i) && !(i < passed && later.contains($0)) } else { true } }, id: \.self) { piece in

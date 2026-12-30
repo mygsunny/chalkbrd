@@ -24,6 +24,7 @@ Measured on 2026-12-29 with GPT-6.3 Astra, medium: two to three things at once 1
 - **Frame and handles** (`UI/LayerHandles.swift`): 35 % at first (`Preferences.handleStrength`), or drawn by the art itself (`StyledHandle`).
 - **The demo page** (`Core/Demo.swift`, `Resources/Guide/demo.json`): page 2 of a board with nothing of its own. It is never saved, exported or told to the AI.
 - **The guide on an empty page** (`Core/GuidePage.swift`, `BoardCenter.fillGuide`) is made of things like all others, in the style of the board. `BoardPage.guide` says which instructions these are; such a page still counts as empty, is `bare` for the file, the AI, PDF and movies, and is blank with the first thing that is said, typed, drawn or pasted.
+- **The keys in the guide** are not things: `GuideLook.row` places them, `GuideKeys` draws them the same in every style, and nobody can move or delete them.
 - **Size** (`PadItem.size`): how large words are written and how fine lines are drawn. In an art, small things are painted large and made smaller.
 - **The bar** comes up in the lowest 4 % of the window (`BoardView.edge`).
 

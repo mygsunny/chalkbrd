@@ -105,6 +105,8 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
     var isDemo: Bool?
     /// It has nothing on it, and shows what can be done: which instructions these are. Never kept.
     var guide: String?
+    /// The keys on it, which are no things: nobody moves them.
+    var guideKeys: [GuideLook.Cap]?
     /// What lies behind what, from the back, when somebody has put it so; and what is not shown.
     var order: [LayerID]?, hidden: Set<LayerID>?
     /// What somebody took away. It is kept with the page and not among the strokes: there it had to wait for the pen, and an answer that was written just then put the thing back.

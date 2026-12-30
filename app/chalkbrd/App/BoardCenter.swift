@@ -1930,7 +1930,7 @@ import ProviderKit
         guides -= 1000
         let new = look.steps(from: guides), ids = new.map(\.id)
         released.formUnion(ids); instant.formUnion(ids); begun.formUnion(ids)
-        (board.pages[i].steps, board.pages[i].guide) = (new, look.name)
+        (board.pages[i].steps, board.pages[i].guide, board.pages[i].guideKeys) = (new, look.name, look.row.caps)
         // The chalk figure is seen as it was drawn.
         if board.style.isArt, let s = new.first(where: { $0.drawn != nil }) { board.pages[i].asDrawn = [.step(s.id)] }
     }
