@@ -4,34 +4,48 @@
 
 **A drawing board for the Mac that listens.** Say what you want to see, or scribble it with chalk, and an AI draws it on notepad paper, page by page. Tell a story, and it becomes a picture book that moves, talks and can be saved as a movie.
 
+**[Download chalkbrd 2.12 for Mac (DMG)](https://github.com/mygsunny/chalkbrd/releases/download/v2.12/chalkbrd-2.12.dmg)** · [Release notes](https://github.com/mygsunny/chalkbrd/releases/tag/v2.12) · [How to install it](#install)
+
 > **Alpha.** This is an experiment in what an AI can draw. Things change, and some do not work every time.
 
 ![The guide on an empty page: say it, draw it, or circle it with the eraser](docs/pictures/guide.jpg)
 
 ## Contents
 
-1. [Quick start](#quick-start)
-2. [Draw by voice](#draw-by-voice)
-3. [Draw by hand](#draw-by-hand)
-4. [Change and delete with the eraser](#change-and-delete-with-the-eraser)
-5. [Tell a story](#tell-a-story)
-6. [Movement and voices](#movement-and-voices-alpha)
-7. [Photos](#photos)
-8. [Nine pen styles](#nine-pen-styles)
-9. [Pages](#pages)
-10. [Layers](#layers)
-11. [Library](#library)
-12. [Movies, PDF, pictures and print](#movies-pdf-pictures-and-print)
-13. [Settings](#settings)
-14. [Keyboard shortcuts](#keyboard-shortcuts)
-15. [What it needs](#what-it-needs)
-16. [Privacy: what leaves your Mac](#privacy-what-leaves-your-mac)
-17. [Build it yourself](#build-it-yourself)
-18. [How the code is arranged](#how-the-code-is-arranged)
+1. [Install](#install)
+2. [Quick start](#quick-start)
+3. [Draw by voice](#draw-by-voice)
+4. [Draw by hand](#draw-by-hand)
+5. [Change and delete with the eraser](#change-and-delete-with-the-eraser)
+6. [Tell a story](#tell-a-story)
+7. [Movement and voices](#movement-and-voices-alpha)
+8. [Photos](#photos)
+9. [Nine pen styles](#nine-pen-styles)
+10. [Pages](#pages)
+11. [Layers](#layers)
+12. [Library](#library)
+13. [Movies, PDF, pictures and print](#movies-pdf-pictures-and-print)
+14. [Settings](#settings)
+15. [Keyboard shortcuts](#keyboard-shortcuts)
+16. [What it needs](#what-it-needs)
+17. [Privacy: what leaves your Mac](#privacy-what-leaves-your-mac)
+18. [Build it yourself](#build-it-yourself)
+19. [How the code is arranged](#how-the-code-is-arranged)
+
+## Install
+
+You need a Mac with Apple silicon and macOS 26 or later. More is under [What it needs](#what-it-needs).
+
+1. **[Download the DMG](https://github.com/mygsunny/chalkbrd/releases/download/v2.12/chalkbrd-2.12.dmg)** and open it.
+2. Drag **chalkbrd** onto **Applications**.
+3. Open chalkbrd. The first time, macOS says that it could not verify the app. Click **Done**.
+4. Go to **System Settings › Privacy & Security**, scroll down to the message about chalkbrd, click **Open Anyway** and confirm.
+
+macOS asks this once, because the app is not signed with an Apple developer account and Apple has not checked it. If you would rather not do that, [build it yourself](#build-it-yourself).
 
 ## Quick start
 
-1. [Build the app](#build-it-yourself) and open it.
+1. [Install the app](#install) and open it.
 2. Sign in with ChatGPT, or enter an OpenAI API key, in **Settings › Account & AI**.
 3. Allow the microphone when macOS asks.
 4. Hold <kbd>Control</kbd> + <kbd>Shift</kbd>, say **"a lighthouse on a cliff"**, and let go.
@@ -285,6 +299,12 @@ scripts/test.sh
 
 ```bash
 cd app/ProviderKit && swift test
+```
+
+**A DMG** to pass on, in `build/dmg`:
+
+```bash
+scripts/dmg.sh
 ```
 
 If macOS asks whether the tests may read your Documents folder, allow it, or keep the project somewhere else.
