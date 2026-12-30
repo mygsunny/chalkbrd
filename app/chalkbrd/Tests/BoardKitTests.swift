@@ -12,13 +12,14 @@ enum BoardKit {
         return out
     }
     static func text(_ x: Double, _ y: Double, _ words: String) -> PadItem { PadItem(shape: .text(at: CGPoint(x: x / 1000, y: y / 1000), centred: true, big: false), text: words, color: nil, isQuiet: false) }
-    static func step(_ id: Int, _ name: String, _ sketch: [PadItem]) -> Step { Step(id: id, name: name, sketch: sketch) }
+    static func step(_ id: Int, _ name: String, _ sketch: [PadItem], tile: Int? = nil) -> Step { Step(id: id, name: name, sketch: sketch, tile: tile) }
     /// What an answer asks for, such as {"k":"move",...}.
     static func stroke(_ json: String) -> [PadItem] { PadItem.all(PartialObject.value(json) as! [String: Any]) }
+    static func tile(_ id: Int, _ at: [Int]) -> Tile { Tile(id: id, at)! }
     static func board(_ pages: BoardPage...) -> Board { var b = Board(); b.pages = pages; return b }
 
-    static func mark(page: Int = 0, title: String = "", name: String = "", say: String = "", _ draw: String...) -> String {
-        "{\"page\":\(page),\"title\":\"\(title)\",\"name\":\"\(name)\",\"say\":\"\(say)\",\"draw\":[\(draw.joined(separator: ","))]}"
+    static func mark(page: Int = 0, tile: Int? = nil, at: [Int] = [], title: String = "", name: String = "", say: String = "", _ draw: String...) -> String {
+        "{\"page\":\(page)," + (tile.map { "\"tile\":\($0),\"at\":\(at)," } ?? "") + "\"title\":\"\(title)\",\"name\":\"\(name)\",\"say\":\"\(say)\",\"draw\":[\(draw.joined(separator: ","))]}"
     }
     static func answer(_ marks: String...) -> String { "{\"act\":\"draw\",\"to\":0,\"marks\":[\(marks.joined(separator: ","))],\"title\":\"\",\"topic\":\"\"}" }
     static func b(_ l: Int, _ t: Int, _ r: Int, _ b: Int, _ c: String = "ink") -> String { #"{"k":"b","p":[\#(l),\#(t),\#(r),\#(b)],"f":"rect","c":"\#(c)"}"# }
@@ -37,8 +38,8 @@ enum BoardKit {
         return out
     }
     /// A board without what is new every time.
-    struct Plain: Equatable { var titles: [String], steps: [[Step]] }
-    static func plain(_ b: Board) -> Plain { Plain(titles: b.pages.map(\.title), steps: b.pages.map { $0.steps.enumerated().map { i, s in var s = s; s.id = i; return s } }) }
+    struct Plain: Equatable { var titles: [String], tiles: [[Tile]?], steps: [[Step]] }
+    static func plain(_ b: Board) -> Plain { Plain(titles: b.pages.map(\.title), tiles: b.pages.map(\.tiles), steps: b.pages.map { $0.steps.enumerated().map { i, s in var s = s; s.id = i; return s } }) }
     /// The numbers of what is still seen on a page.
     static func seen(_ p: BoardPage) -> [PadItem] { p.lines.joined().sorted().map { p.items[$0] } }
     static func near(_ a: CGRect, _ b: CGRect, _ off: Double = 0.0001) -> Bool { [a.minX - b.minX, a.minY - b.minY, a.maxX - b.maxX, a.maxY - b.maxY].allSatisfy { abs($0) < off } }

@@ -45,6 +45,8 @@ nonisolated struct Deed: Codable, Equatable {
     var at: Double, lasts: Double
     /// Where the feet come to stand; or whom it is done with.
     var to: CGPoint?, with: Int?
+    /// The scene of a storyboard it happens in.
+    var tile: Int?
     var ends: Double { at + lasts }
 }
 /// What happens on a page after something was asked for, to be seen again.
@@ -55,6 +57,8 @@ nonisolated struct Film: Codable, Equatable {
     var start: [Step], order: [LayerID]?, hidden: Set<LayerID>?
     var lasts: Double { acts.map(\.ends).max() ?? 0 }
     static let longest = 40.0, most = 80
+    /// Of a storyboard, whose scenes play one after the other: from where on it is new.
+    var fresh: Double?
     /// Which way it was played, and the page left by it. Films from before there were two are shown calm too.
     var isCalm: Bool?
     var calm: Bool { isCalm ?? true }
@@ -67,6 +71,8 @@ nonisolated struct Pose: Equatable {
     var limbs: [Limb: Double] = [:]
     /// How it stays between two movements: seated, with something in its hand. And how far its mouth is open while it eats.
     var rest = Rest(), chew: Double?
+    /// How far it is off the ground, where it casts no shadow: from 0 to 1.
+    var air = 0.0
     /// Which way the spoon in its hand points while it eats.
     var rod: Double?
     /// The arm whose hand is at the mouth: it lies over the head, however it was drawn, or the spoon would be there by itself.
@@ -112,8 +118,8 @@ nonisolated struct Pose: Equatable {
 nonisolated struct Choreography {
     struct Actor {
         var box: CGRect, faces: Faces, limbs: [Limb: CGPoint] = [:]
-        /// Where it can be seen: the page. Over its edges it comes and goes.
-        let room = CGRect(x: 0, y: 0, width: 1, height: Pad.height)
+        /// Where it can be seen: the page, or its tile of a storyboard. Over its edges it comes and goes.
+        var room = CGRect(x: 0, y: 0, width: 1, height: Pad.height)
         var name = ""
         /// Its body without limbs and head, the hands and feet, and where a limb really begins when that is far from where it is fixed.
         var trunk: CGRect?, tips: [Limb: CGPoint] = [:], roots: [Limb: CGPoint] = [:]
@@ -127,11 +133,13 @@ nonisolated struct Choreography {
         var feet: CGPoint { CGPoint(x: box.midX, y: box.maxY) }
     }
     let actors: [Int: Actor], acts: [Deed]
+    /// Whether the art can turn a part.
+    let turns: Bool
     /// Everybody glides as they were drawn, instead of swinging arms and legs.
     let isCalm: Bool
     /// Who goes before and behind whom on the way, by the number of the act.
     private(set) var passes: [Int: [Lift]] = [:]
-    init(actors: [Int: Actor], acts: [Deed], calm: Bool = true) { (self.isCalm, self.actors, self.acts) = (calm, calm ? actors.mapValues { var a = $0; a.rest = a.calmed; return a } : actors, acts.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)); if calm { passes = passing() } }
+    init(actors: [Int: Actor], acts: [Deed], turns: Bool = true, calm: Bool = true) { (self.turns, self.isCalm, self.actors, self.acts) = (turns, calm, calm ? actors.mapValues { var a = $0; a.rest = a.calmed; return a } : actors, acts.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)); if calm { passes = passing() } }
 
     static func ease(_ p: Double) -> Double { let p = min(1, max(0, p)); return p * p * (3 - 2 * p) }
     /// Up at the beginning, down at the end, and all the way there in between.
@@ -469,6 +477,7 @@ nonisolated extension PadItem {
         case .line(let path, let tip, let closed, let smooth): out.shape = .line(path.map(on), tip: tip, closed: closed, smooth: smooth)
         case .many(let r): out.shape = .many(r.scaled(1, on))
         }
+        if let turn { out.turn = -turn }
         if let limb { out.limb?.pivot = on(limb.pivot) }
         if let face { out.face?.pivot = on(face.pivot) }
         return seated == nil ? out : out.reseated(self, 1, isMirrored: true, on) { $0.mirrored(at: x) }
@@ -489,6 +498,7 @@ extension BoardPage {
             out[id] = .init(box: l.box, faces: own?.faces ?? .front, limbs: far)
             fill(&out[id]!, l, items)
             out[id]!.rank = n
+            if let tile = own?.tile, let r = tiles?.first(where: { $0.id == tile })?.box { out[id]!.room = r }
         }
         return out
     }
@@ -529,12 +539,12 @@ extension BoardPage {
         let body = own.filter { $0.limb == nil && $0.face == nil }.map(\.bounds).filter { !($0.width > $0.height * 3 && $0.midY > hip + (l.box.maxY - hip) * 0.4) }
         if !all.isEmpty, let first = body.first { a.trunk = body.dropFirst().reduce(first) { $0.union($1) } }
         // A part can turn when it reaches the place where it is fixed, and that lies well inside the body.
-        let solid = own.enumerated().filter { $0.element.isArea && $0.element.limb == nil && $0.element.face == nil }.map { (n: $0.offset, p: points($0.element)) }.filter { $0.p.count > 2 }
+        let solid = own.enumerated().filter { $0.element.isArea && $0.element.limb == nil && $0.element.face == nil && !$0.element.isShade }.map { (n: $0.offset, p: points($0.element)) }.filter { $0.p.count > 2 }
         for (limb, p) in all where limb.kind != .cloth && limb.kind != .hair && solid.contains(where: { $0.p.holds(limb.pivot, 0.004) }) {
             let b = p.dropFirst().reduce(CGRect(origin: p[0], size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
             if b.insetBy(dx: -0.008, dy: -0.008).contains(limb.pivot) { a.sound.insert(limb) }
         }
-        for l in a.arms { if let hand = a.tips[l], let n = own.lastIndex(where: { $0.limb == l }), own[(n + 1)...].contains(where: { $0.isArea && $0.limb != l && points($0).count > 2 && points($0).holds(hand, 0) }) { a.hidden.insert(l) } }
+        for l in a.arms { if let hand = a.tips[l], let n = own.lastIndex(where: { $0.limb == l }), own[(n + 1)...].contains(where: { $0.isArea && $0.limb != l && !$0.isShade && points($0).count > 2 && points($0).holds(hand, 0) }) { a.hidden.insert(l) } }
         // The body can go down in front of legs that were drawn before it, as long as they do not come out above.
         let feet = legs.flatMap { all[$0] ?? [] }, last = own.indices.last { own[$0].limb?.kind == .leg } ?? .max
         if let t = a.trunk, let low = feet.map(\.y).max(), !solid.isEmpty {
@@ -550,7 +560,7 @@ extension BoardPage {
         let numbers = (m["steps"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }.map { Int(min(9999, max(0, $0))) }
         var who = numbers.compactMap(id).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
         // The light changes for all that is there.
-        if numbers.isEmpty, [.darken, .brighten].contains(verb) { who = layers.compactMap(\.id.step).filter { $0 != own } }
+        if numbers.isEmpty, [.darken, .brighten].contains(verb) { let tile = own.flatMap { o in steps.first { $0.id == o }?.tile }; who = layers.compactMap(\.id.step).filter { w in w != own && (tile == nil || steps.first { $0.id == w }?.tile == tile) } }
         // One who was drawn in two steps goes as a whole.
         let all = layers
         for l in all { if let id = l.id.step, !who.contains(id), !l.name.isEmpty, all.contains(where: { o in o.id.step.map(who.contains) == true && o.name.lowercased() == l.name.lowercased() && o.box.insetBy(dx: -0.012, dy: -0.012).intersects(l.box) }) { who.append(id) } }
@@ -573,15 +583,32 @@ extension BoardPage {
         let at = min(Film.longest - 1, max(0, number("at") ?? 0)), lasts = min(Film.longest - at, max(isAtOnce && (number("for") ?? 1) < 0.1 ? 0 : 0.3, number("for") ?? 1.5))
         let to = (m["to"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }
         return Deed(verb: verb, who: who, at: at, lasts: lasts, to: to.count == 2 ? CGPoint(x: min(1.3, max(-0.3, to[0] / Pad.scale)), y: min(0.9, max(-0.2, to[1] / Pad.scale))) : nil,
-                   with: number("with").flatMap { $0 > 0 ? id(Int(min(9999, $0))) : nil })
+                   with: number("with").flatMap { $0 > 0 ? id(Int(min(9999, $0))) : nil }, tile: who.first.flatMap { w in steps.first { $0.id == w }?.tile })
     }
     /// The page after a film: everybody stands where the film left them, and can be asked for from there.
-    mutating func play(_ acts: [Deed], calm: Bool = true) {
+    /// `turns`: whether the art of the board can turn a part.
+    mutating func play(_ acts: [Deed], turns: Bool = true, calm: Bool = true) {
         guard !acts.isEmpty else { return }
-        var acts = Array(acts.prefix(Film.most))
-        if calm { acts = Calm.paced(acts, cast(acts).people) }
-        let (flat, people) = cast(acts), motion = Choreography(actors: people, acts: acts, calm: calm)
-        self.film = Film(acts: acts, start: steps, order: order, hidden: hidden, isCalm: calm)
+        // Who does something is seen as what it became: chalk has no legs to walk on.
+        for d in acts { for w in d.who + (d.with.map { [$0] } ?? []) { showDrawing(.step(w), false) } }
+        // Every scene of a storyboard counts from its own beginning, and they play one after the other, behind those that were seen before.
+        var acts = Array(acts.prefix(Film.most)), old = isStoryboard && film?.calm == calm ? film : nil
+        if calm { let all = self.cast(acts).people; acts = isStoryboard ? Dictionary(grouping: acts) { $0.tile ?? 0 }.sorted { $0.key < $1.key }.flatMap { Calm.paced($0.value, all, turns: turns) } : Calm.paced(acts, all, turns: turns) }
+        if isStoryboard {
+            if let o = old, !Set(o.acts.compactMap(\.tile)).isDisjoint(with: acts.compactMap(\.tile)) || o.acts.count + acts.count > Film.most * 2 { old = nil }
+            var at = old.map { $0.lasts + 0.4 } ?? 0
+            for tile in Set(acts.map { $0.tile ?? 0 }).sorted() {
+                let mine = acts.indices.filter { (acts[$0].tile ?? 0) == tile }, first = mine.map { acts[$0].at }.min() ?? 0, long = (mine.map { acts[$0].ends }.max() ?? 0) - first
+                // Its first movement begins the scene, also when it was counted on from the scene before.
+                for i in mine { acts[i].at += at - first }
+                at += long + 0.4
+            }
+        }
+        // What was there before the first of them is what it all begins with.
+        let start = old.map { o in steps.map { s in o.start.first { $0.id == s.id } ?? s } } ?? steps, (flat, people) = cast(acts), motion = Choreography(actors: people, acts: acts, turns: turns, calm: calm)
+        self.film = Film(acts: (old?.acts ?? []) + acts, start: start, order: old == nil ? order : old?.order, hidden: old == nil ? hidden : old?.hidden)
+        self.film?.isCalm = calm
+        if let old { self.film?.fresh = old.lasts + 0.4 }
         let now = layers.map(\.id), new = Choreography.stacked(now.map(\.step), motion.lifts(at: .infinity))
         if new != Array(now.indices) { order = new.map { now[$0] } }
         for p in calm ? [] : Choreography.pairs(acts, people) {
@@ -615,27 +642,27 @@ extension BoardPage {
                     if let b = bend { bend!.by = CGPoint(x: b.by.x * k, y: b.by.y * k) }
                     var rest = p.rest
                     if p.isFlipped { rest.look = -rest.look; rest.gaze.x = -rest.gaze.x }
-                    item = item.seated(rest, bend, about: CGPoint(x: o.x + p.by.x, y: o.y + p.by.y))
+                    item = item.seated(rest, bend, about: CGPoint(x: o.x + p.by.x, y: o.y + p.by.y), turns: turns)
                 }
                 self.steps[i].sketch[j] = item
             } }
         }
     }
     /// A page whose film is from before there was a calm way: left by it as it is seen now, when nothing has been changed since.
-    mutating func renew() {
+    mutating func renew(turns: Bool) {
         guard let film, film.isCalm == nil, let before = beforeFilm else { return }
         var old = before, new = before
         (old.film, new.film) = (nil, nil)
-        old.play(film.acts, calm: false)
+        old.play(film.acts, turns: turns, calm: false)
         guard old.steps == steps, old.order == order, old.hidden == hidden else { return }
-        new.play(film.acts)
+        new.play(film.acts, turns: turns)
         self = new
     }
     /// The page as it was when its film began.
-    var beforeFilm: BoardPage? { film.map { f in var out = self; (out.steps, out.order, out.hidden) = (f.start, f.order, f.hidden); return out } }
+    var beforeFilm: BoardPage? { film.map { f in var out = self; (out.steps, out.order, out.hidden) = (f.start, f.order, f.hidden); for l in hidden ?? [] where l.ink != nil { out.setHidden(l, true) }; return out } }
     /// How much higher or deeper a sentence is said, by who says it.
-    func cents(_ step: Step) -> Double { step.by.map { who in (steps.first { $0.id == who }?.tone ?? .normal).cents } ?? 0 }
+    func cents(_ step: Step) -> Double { if painted != nil { return step.tone?.cents ?? 0 }; return step.by.map { who in (steps.first { $0.id == who }?.tone ?? .normal).cents } ?? 0 }
     /// How dark each step is, by its number.
     var shades: [Int: Double] { Dictionary(steps.compactMap { s in s.shade.map { (s.id, $0) } }) { $1 } }
-    var isAlive: Bool { steps.contains { $0.alive != nil && $0.alive != .still } || steps.contains { $0.sketch.contains { $0.limb?.kind == .cloth || $0.limb?.kind == .hair || $0.face != nil } } }
+    var isAlive: Bool { painted != nil || steps.contains { $0.alive != nil && $0.alive != .still } || steps.contains { $0.sketch.contains { $0.limb?.kind == .cloth || $0.limb?.kind == .hair || $0.face != nil } } }
 }

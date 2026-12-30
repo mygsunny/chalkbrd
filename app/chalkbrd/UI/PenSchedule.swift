@@ -100,7 +100,7 @@ struct PenSchedule: Equatable {
     private mutating func stay(_ sheet: Sheet, _ m: Moment, _ sticks: (Set<String>) -> Void) {
         // Only lines that could begin soon: those in reach, before one that goes with the voice.
         let left = sheet.lines[min(drawn, sheet.lines.count)...].prefix(PageView.lookAhead).prefix { !sheet.alone($0, m) }.filter { !ahead.contains($0.id) }.map { PageView.key($0.item) }
-        let keep = PageView.staying(busy.map(\.ink), left), last = latest.flatMap { sheet.items.indices.contains($0) ? PageView.key(sheet.items[$0]) : nil }
+        let keep = PageView.staying(busy.filter { !sheet.erasers.contains($0.stroke) }.map(\.ink), left), last = latest.flatMap { sheet.items.indices.contains($0) ? PageView.key(sheet.items[$0]) : nil }
         sticks(keep)
         // One that went home starts from the dock again.
         lastAt = lastAt.filter { keep.contains($0.key) || $0.key == last }

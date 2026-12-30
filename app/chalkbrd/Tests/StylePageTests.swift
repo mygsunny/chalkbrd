@@ -33,11 +33,13 @@ func onePage(_ items: [PadItem], title: String = "") -> BoardPage { BoardPage(ti
 func plainPhoto(_ color: NSColor) -> NSImage { NSImage(size: NSSize(width: 40, height: 30), flipped: false) { color.setFill(); $0.fill(); return true } }
 
 struct StylePageTests {
-    /// Every kind of stroke and a photo on one page.
+    /// Every kind of stroke, a photo and a storyboard with a scene at night, on one page.
     private var full: (page: BoardPage, photo: UUID) {
-        let photo = Photo(box: CGRect(x: 0.72, y: 0.4, width: 0.2, height: 0.15))
-        var page = BoardPage(title: "Everything 全部", photos: [photo])
-        page.steps = StyleSample.kinds(.red).enumerated().map { i, k in Step(id: i + 1, name: k.name, sketch: [i % 2 == 0 ? k.item : k.item.scaled(0.5, around: CGPoint(x: 0.45, y: 0.3), by: CGPoint(x: -0.27, y: 0.15))]) }
+        let photo = Photo(box: CGRect(x: 0.72, y: 0.4, width: 0.2, height: 0.15)), kinds = StyleSample.kinds(.red)
+        var page = BoardPage(title: "Everything 全部", photos: [photo], tiles: [Tile(id: 1, [1, 1, 2, 1])!, Tile(id: 2, [1, 2, 1, 1])!])
+        page.tiles![1].paper = .night
+        page.steps = kinds.enumerated().map { i, k in Step(id: i + 1, name: k.name, sketch: [i % 2 == 0 ? k.item : k.item.scaled(0.5, around: CGPoint(x: 0.45, y: 0.3), by: CGPoint(x: -0.27, y: 0.15))], tile: i % 2 + 1) }
+        page.steps.append(Step(id: 99, name: "road", sketch: [StyleSample.item(.line([CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.1, y: 0.5)], tip: true, closed: false, smooth: false), nil)], tile: 1))
         return (page, photo.id)
     }
 
@@ -49,7 +51,7 @@ struct StylePageTests {
             #expect(n > 20, "\(name): \(n) points")
         }
     }
-    @Test(arguments: DrawingStyle.allCases) func fullPageWithPhoto(style: DrawingStyle) throws {
+    @Test(arguments: DrawingStyle.allCases) func fullPageWithPhotoAndStoryboard(style: DrawingStyle) throws {
         let (page, id) = full, red = plainPhoto(NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)), picture = try Pixels(page, style, width: 352) { $0 == id ? red : nil }
         #expect(picture.changed(try Pixels(BoardPage(), style, width: 352)) > 5_000)
         // Neither wax nor chalk lies over the photo.
@@ -57,17 +59,27 @@ struct StylePageTests {
         // Without its file the page is there all the same.
         #expect(try Pixels(page, style, width: 352).changed(picture) > 500)
     }
+    @Test func nightSceneIsDarkOnlyInItsTile() throws {
+        var page = BoardPage(steps: [], tiles: [Tile(id: 1, [1, 1, 1, 1])!, Tile(id: 2, [2, 1, 1, 1])!])
+        page.tiles![1].paper = .night
+        let p = try Pixels(page, .watercolour, width: 352), a = Tile.box(1, 1), b = Tile.box(2, 1)
+        #expect(p.at(a.midX, a.midY).distance(.cream) < 12)
+        #expect(p.at(b.midX, b.midY).distance(.night) < 12)
+        #expect(p.at(b.midX, Tile.box(2, 2).midY).distance(.cream) < 12)
+        #expect(p.at(a.minX, a.midY).distance(.cream) > 60, "Its frame")
+    }
     @Test func anotherStyleChangesThePictureNotTheBoard() throws {
         var board = Board()
         board.pages = [full.page]
         let before = board.pages, saved = { (b: Board) in let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return try e.encode(b.pages) }, bytes = try saved(board)
         var seen: [(DrawingStyle, Pixels)] = []
-        for style in DrawingStyle.allCases {
+        // These are drawn otherwise by the AI, with the same clean shapes as Anime.
+        for style in DrawingStyle.allCases where ![.copied, .painted, .chibi].contains(style) {
             board.style = style
             let new = try Pixels(board.pages[0], board.style)
             for (other, old) in seen { #expect(new.changed(old, by: 10) > 100, "\(style) looks like \(other)") }
             seen.append((style, new))
-            #expect(Thumbs.key(board.pages[0], style) != Thumbs.key(board.pages[0], style == .finePen ? .pencil : .finePen))
+            #expect(Thumbs.key(board.pages[0], style) != Thumbs.key(board.pages[0], style == .finePen ? .chalk : .finePen))
         }
         #expect(board.pages == before)
         #expect(try saved(board) == bytes)
@@ -122,5 +134,41 @@ struct StylePageTests {
             #expect(Pad.frames(Array(spread.prefix(i + 1)), width: Pad.wide)[i] == all[i], "What comes later moves nothing")
             for j in 0..<i { let o = all[i].intersection(all[j]); #expect(o.isNull || o.height < 4 || o.width < 4, "\(i) lies on \(j)") }
         }
+    }
+
+    // MARK: Frames of scenes
+
+    private func points(_ path: Path) -> [(CGPoint, Bool)] { var out: [(CGPoint, Bool)] = []; path.forEach { switch $0 { case .move(let p): out.append((p, false)); case .line(let p): out.append((p, true)); default: break } }; return out }
+    private func length(_ path: Path) -> Double { let p = points(path); return zip(p, p.dropFirst()).reduce(0) { $1.1.1 ? $0 + hypot($1.1.0.x - $1.0.0.x, $1.1.0.y - $1.0.0.y) : $0 } }
+
+    @Test func frameIsOpenWhereSomethingCrosses() {
+        let r = Tile.box(1, 1), gap = CGRect(x: r.maxX - 0.02, y: r.midY - 0.03, width: 0.04, height: 0.06)
+        #expect(TileFrames.frame(r, without: []) == Path(r))
+        #expect(TileFrames.frame(r, without: [Tile.box(3, 2)]) == Path(r))
+        let open = TileFrames.frame(r, without: [gap])
+        #expect(!points(open).contains { gap.contains($0.0) })
+        #expect(abs(length(open) - (2 * (r.width + r.height) - 0.06)) < 0.008, "Only there")
+    }
+    private func story(_ items: [PadItem], tile: Int = 1) -> BoardPage { BoardPage(steps: [Step(id: 1, sketch: items, tile: tile)], tiles: [Tile(id: 1, [1, 1, 1, 1])!, Tile(id: 2, [2, 1, 1, 1])!, Tile(id: 3, [1, 2, 1, 1])!]) }
+    @Test func crossingsAreWhereALineLeavesItsTile() {
+        let a = Tile.box(1, 1), b = Tile.box(2, 1), y = a.midY, from = CGPoint(x: a.midX, y: y)
+        func line(_ to: CGPoint, closed: Bool = false, tip: Bool = true) -> PadItem { StyleSample.item(.line(closed ? [from, to, CGPoint(x: from.x, y: from.y + 0.05)] : [from, to], tip: tip, closed: closed, smooth: false)) }
+        let across = TileFrames.crossings(story([line(CGPoint(x: b.midX, y: y))]))
+        #expect(!across.isEmpty && across.allSatisfy { abs($0.midY - y) < 0.001 && abs($0.midX - a.maxX) < 0.03 })
+        // Both frames open there, the third stays whole.
+        #expect(length(TileFrames.frame(a, without: across)) < 2 * (a.width + a.height) - 0.01)
+        #expect(length(TileFrames.frame(b, without: across)) < 2 * (b.width + b.height) - 0.01)
+        #expect(TileFrames.frame(Tile.box(1, 2), without: across) == Path(Tile.box(1, 2)))
+        let down = TileFrames.crossings(story([line(CGPoint(x: a.midX, y: Tile.box(1, 2).midY))]))
+        #expect(!down.isEmpty && down.allSatisfy { abs($0.midX - a.midX) < 0.001 && abs($0.midY - a.maxY) < 0.03 })
+        // Within its tile, only just over the edge, a filled shape, or of no scene: nothing opens.
+        #expect(TileFrames.crossings(story([line(CGPoint(x: a.maxX - 0.03, y: y))])).isEmpty)
+        #expect(TileFrames.crossings(story([line(CGPoint(x: a.maxX + 0.01, y: y))])).isEmpty)
+        #expect(TileFrames.crossings(story([line(CGPoint(x: b.midX, y: y), closed: true)])).isEmpty)
+        #expect(TileFrames.crossings(story([line(CGPoint(x: b.midX, y: y))], tile: 9)).isEmpty)
+        // Wiped off, it closes again.
+        var wipe = line(.zero)
+        wipe.erases = [0]
+        #expect(TileFrames.crossings(story([line(CGPoint(x: b.midX, y: y)), wipe])).isEmpty)
     }
 }

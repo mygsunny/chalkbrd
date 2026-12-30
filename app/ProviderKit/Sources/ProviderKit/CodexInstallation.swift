@@ -51,6 +51,9 @@ enum CodexInstallation {
         "tool_call_mcp_elicitation", "remote_control",
     ]
 
+    /// What the image tool needs. Tried one by one: without either of them it does not come.
+    static let paintingFeatures: Set<String> = ["image_generation", "code_mode_host"]
+
     /// Reads `codex features list`: a name, a stage that may contain spaces, then true or false.
     static func featuresToDisable(listing: String) -> [String] {
         listing.split(whereSeparator: \.isNewline).compactMap { line in

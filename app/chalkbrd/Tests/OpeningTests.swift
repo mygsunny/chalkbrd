@@ -35,7 +35,7 @@ private typealias K = BoardKit
     @Test func aPictureWithoutPaperIsClearWhereNothingIsDrawn() async throws {
         var page = BoardPage()
         page.steps = [K.step(1, "box", [K.box(100, 100, 400, 400, .red, solid: true)])]
-        for style in [DrawingStyle.marker, .watercolour, .finePen] {
+        for style in [DrawingStyle.comic, .glass, .finePen] {
             let image = try #require(await Portions.picture(page, style, width: 300, scale: 1, isBare: true, photo: { _ in nil })), d = dots(image), at = { (x: Int, y: Int) in d[(y * image.width + x) * 4 + 3] }
             #expect(at(75, 75) > 60 && at(250, 150) == 0, "\(style)")
         }
@@ -43,16 +43,16 @@ private typealias K = BoardKit
     @Test func whatIsKnownOfAPageIsShownUntilItChanges() async throws {
         let thumbs = Thumbs()
         var page = full()
-        #expect(thumbs.cover(page, .crayon, width: 300, scale: 1) == nil && thumbs.fresh(page, .crayon) == nil)
-        await thumbs.paint(page, .crayon, width: 300, scale: 1) { _ in nil }
-        let first = try #require(thumbs.cover(page, .crayon, width: 300, scale: 1))
-        await thumbs.paint(page, .crayon, width: 300, scale: 1) { _ in nil }
-        #expect(thumbs.cover(page, .crayon, width: 300, scale: 1) === first, "not painted twice")
-        #expect(thumbs.cover(page, .crayon, width: 400, scale: 1) == nil && thumbs.cover(page, .crayon, width: 300, scale: 2) == nil && thumbs.cover(page, .pencil, width: 300, scale: 1) == nil)
-        let small = try #require(await thumbs.make(page, .crayon) { _ in nil })
-        #expect(thumbs.fresh(page, .crayon) === small && small.size == NSSize(width: 176, height: 110))
+        #expect(thumbs.cover(page, .comic, width: 300, scale: 1) == nil && thumbs.fresh(page, .comic) == nil)
+        await thumbs.paint(page, .comic, width: 300, scale: 1) { _ in nil }
+        let first = try #require(thumbs.cover(page, .comic, width: 300, scale: 1))
+        await thumbs.paint(page, .comic, width: 300, scale: 1) { _ in nil }
+        #expect(thumbs.cover(page, .comic, width: 300, scale: 1) === first, "not painted twice")
+        #expect(thumbs.cover(page, .comic, width: 400, scale: 1) == nil && thumbs.cover(page, .comic, width: 300, scale: 2) == nil && thumbs.cover(page, .oil, width: 300, scale: 1) == nil)
+        let small = try #require(await thumbs.make(page, .comic) { _ in nil })
+        #expect(thumbs.fresh(page, .comic) === small && small.size == NSSize(width: 176, height: 110))
         page.steps[1].shade = 0.6
-        #expect(thumbs.cover(page, .crayon, width: 300, scale: 1) == nil && thumbs.fresh(page, .crayon) == nil, "it became night")
+        #expect(thumbs.cover(page, .comic, width: 300, scale: 1) == nil && thumbs.fresh(page, .comic) == nil, "it became night")
     }
     @Test func onlyAFewLargePicturesAreKept() async {
         let thumbs = Thumbs(), pages = (0..<Thumbs.mostCovers + 2).map { full("\($0)", ids: $0 * 10) }
@@ -64,7 +64,7 @@ private typealias K = BoardKit
         #expect(kept.count { $0 } == Thumbs.mostCovers && kept[0] && !kept[1] && kept.suffix(2).allSatisfy { $0 })
     }
     @Test func whoTurnsAwayDoesNotWait() async {
-        let page = full(), task = Task { await Portions.picture(page, .crayon, width: 300, scale: 1, photo: { _ in nil }) }
+        let page = full(), task = Task { await Portions.picture(page, .comic, width: 300, scale: 1, photo: { _ in nil }) }
         try? await Task.sleep(for: .milliseconds(5))
         task.cancel()
         #expect(await task.value == nil)

@@ -77,12 +77,15 @@ struct Reply {
     /// Pages it gave a number to that was not there.
     private var made: [Int: UUID] = [:]
     /// The step that is still being written.
-    private var open: (page: UUID, id: Int, isPageNew: Bool)?
-    /// What this answer has drawn, and how the pages it changed were called and ordered before: to take it all back when it is written again.
+    private var open: (page: UUID, id: Int, tile: Int?, isPageNew: Bool)?
+    /// The page that goes on where a full page of a storyboard ended.
+    private var overflow: [UUID: UUID] = [:]
+    /// What this answer has drawn, and how the pages it changed were called and laid out before: to take it all back when it is written again.
     private(set) var own: Set<Int> = []
     /// Its steps on each page in the order it wrote them. It counts on from what it was told of; another answer may have put a step between.
     private var mine: [UUID: [Int]] = [:]
-    private var pictures: Set<UUID> = [], before: [UUID: (title: String, order: [LayerID]?)] = [:], heads: (title: String, topic: String)?
+    private var wishes: [Int: [Int]] = [:]
+    private var pictures: Set<UUID> = [], before: [UUID: (title: String, tiles: [Tile]?, order: [LayerID]?)] = [:], heads: (title: String, topic: String)?
     private(set) var isFull = false, steps = 0
     /// What is to happen on each page once the answer is whole, and the steps that are only seen from then on.
     private(set) var acts: [UUID: [Deed]] = [:], staged: Set<Int> = []
@@ -107,7 +110,9 @@ struct Reply {
         (pages, known, self.current) = (board.pages.map(\.id), Dictionary(uniqueKeysWithValues: board.pages.map { ($0.id, $0.steps.count) }), current)
     }
     /// What an answer may draw on one page at most: more would take longer than anyone waits.
-    static let most = 260
+    static let most = 260, mostPainted = 420
+    /// A picture that was drawn again with all that is in it.
+    static let mostCopied = 1_600
 
     mutating func take(_ piece: PartialObject.Piece, _ board: inout Board, next id: () -> Int) -> [Event] {
         let v = PartialObject.value(piece.json)
@@ -157,11 +162,13 @@ struct Reply {
         mine[o.page]?.removeAll { $0 == o.id }
         guard var page = board[o.page] else { return }
         page.steps.removeAll { $0.id == o.id }
+        // Nor does its scene keep a tile, or its page stay in the book.
+        if let tile = o.tile, !page.steps.contains(where: { $0.tile == tile }) { page.tiles?.removeAll { $0.id == tile } }
         board[o.page] = page
-        // Nor does its page stay in the book.
         if o.isPageNew, page.isEmpty, board.pages.count > 1 {
             board.pages.removeAll { $0.id == o.page }
             made = made.filter { $0.value != o.page }
+            overflow = overflow.filter { $0.value != o.page }
         }
     }
     /// All that this answer has put on the board goes; what somebody did by hand meanwhile stays.
@@ -170,9 +177,9 @@ struct Reply {
         for i in board.pages.indices {
             board.pages[i] = board.pages[i].without(own)
             board.pages[i].photos.removeAll { pictures.contains($0.id) }
-            if let old = before[board.pages[i].id] { (board.pages[i].title, board.pages[i].order) = (old.title, old.order) }
+            if let old = before[board.pages[i].id] { (board.pages[i].title, board.pages[i].order) = (old.title, old.order); if board.pages[i].isStoryboard { board.pages[i].tiles = old.tiles ?? [] } }
         }
-        let new = Set(made.values)
+        let new = Set(made.values).union(overflow.values)
         let left = board.pages.filter { !(new.contains($0.id) && $0.isEmpty) }
         if !left.isEmpty { board.pages = left }
         if let heads { (board.title, board.topic) = heads }
@@ -197,6 +204,8 @@ struct Reply {
         // Never past the next one: page 9 of a book with two pages is its third.
         var new = BoardPage()
         new.title = title
+        // The book goes on in the way it is told.
+        if board[current]?.isStoryboard == true { new.tiles = [] }
         new.base = board[current]?.base
         board.pages.append(new)
         made[number] = new.id
@@ -204,6 +213,7 @@ struct Reply {
     }
     private mutating func step(_ m: [String: Any], isWhole: Bool, _ board: inout Board, _ id: () -> Int) -> [Event] {
         let title = Words.clean(m["title"], 40), number = Int(min(999, max(0, (m["page"] as? NSNumber)?.doubleValue ?? 0)))
+        let guide = board.style.art?.guide
         // The page is only made once there is something to draw on it.
         var body: PadItem?, items: [PadItem] = [], photos: [Photo] = [], orders: [[String: Any]] = [], doings: [[String: Any]] = []
         /// Who was carried here: which way it looks and how it sounds is known, and need not be said right.
@@ -218,48 +228,96 @@ struct Reply {
             stroke += 1
             if entry["k"] as? String == "carry" { items += carried(entry, board); if source == nil { source = origin(entry, board) }; continue }
             if entry["k"] as? String == "photo" { if let copy = copied(entry, board) { photos.append(copy) }; continue }
-            var new = PadItem.all(entry, in: body)
+            var new = PadItem.all(entry, in: body, art: guide)
             if let limb = limbs[stroke] { for i in new.indices where !new[i].isEraser && !new[i].isChart { new[i].limb = limb } }
             if let look = looks[stroke] { for i in new.indices where !new[i].isEraser { new[i].face = look } }
             if PadItem.isBody(entry) { body = new.last }
             items += new
         }
         let say = Words.clean(m["say"], 220), name = Words.clean(m["name"], 30)
-        guard !items.isEmpty || !photos.isEmpty || !(orders.isEmpty && doings.isEmpty) && isWhole || isWhole && (open != nil || !say.isEmpty) else { return [] }
+        guard !items.isEmpty || !photos.isEmpty || !(orders.isEmpty && doings.isEmpty) && isWhole || isWhole && (open != nil || !say.isEmpty || m["tile"] != nil) else { return [] }
+        let tile = Int(min(99, max(0, (m["tile"] as? NSNumber)?.doubleValue ?? 0))), place = (m["at"] as? [Any] ?? []).compactMap { ($0 as? NSNumber).map { Int(min(9, max(0, $0.doubleValue))) } }
         // What only changes something changes nothing on a page that is not there yet.
         let isThere = number <= 0 || pages.indices.contains(number - 1) || made[number] != nil
         guard isThere || !say.isEmpty || !photos.isEmpty || items.contains(where: { $0.change == nil && $0.paper == nil }) else { return [] }
-        guard let (at, isMade) = page(number, title: title, &board), var page = board[at] else { return [] }
+        guard var (at, isMade) = page(number, title: title, &board), var page = board[at] else { return [] }
         var events: [Event] = isMade ? [.made(page: at)] : []
-        if before[at] == nil { before[at] = (page.title, page.order) }
+        // A scene that found no room goes on where the page went on.
+        func isFree(_ page: BoardPage) -> Bool { page.tiles?.contains { $0.id == tile } == true || Tile.free(Tile(id: tile, [1, 1, 1, 1])!, beside: page.tiles ?? []) != nil }
+        if page.isStoryboard, tile > 0, !isFree(page) {
+            while let next = overflow[at], let there = board[next], !isFree(page) { (at, page) = (next, there) }
+            if !isFree(page) {
+                var new = BoardPage()
+                (new.title, new.tiles, new.base) = ("", [], page.base)
+                board.pages.insert(new, at: (board.index(at) ?? board.pages.count - 1) + 1)
+                overflow[at] = new.id
+                (at, page, isMade) = (new.id, new, true)
+                events = [.made(page: at)]
+            }
+        }
+        // What is new in a scene that takes other tiles is written for its new place: it is drawn once all of it is there.
+        if !isWhole, open == nil, let there = page.tiles?.first(where: { $0.id == tile }), let new = Tile(id: tile, place), new.at != there.at { return [] }
+        if before[at] == nil { before[at] = (page.title, page.tiles, page.order) }
         // Without the strokes of this very step that are there already.
         let had = open.flatMap { o in o.page == at ? page.steps.first { $0.id == o.id } : nil }
         if let o = open, o.page != at { dropOpen(&board) }
-        let whole = page, wasPageNew = open?.isPageNew ?? isMade
+        let whole = page, newTile = open?.tile, wasPageNew = open?.isPageNew ?? isMade
         page.steps.removeAll { $0.id == had?.id }
         let was = page.layers
+        var laid: [PadItem] = [], madeTile = newTile
+        if let tiles = page.tiles, tile > 0 {
+            if let i = tiles.firstIndex(where: { $0.id == tile }) {
+                // The scene takes other tiles, if they are free: all that is on it goes along and grows or shrinks.
+                // Not when it only says again what it wished for and did not get.
+                if isWhole, var new = Tile(id: tile, place), new.at != tiles[i].at, wishes[tile] != new.at {
+                    new.paper = tiles[i].paper
+                    if let others = Self.room(for: new, among: tiles) {
+                        // Those in its way take free tiles, one each.
+                        for other in others { if let k = page.tiles?.firstIndex(where: { $0.id == other.id }), let old = page.tiles?[k] { laid += page.laid(other, from: old.box); page.tiles?[k] = other } }
+                        laid += page.laid(new, from: tiles[i].box)
+                        page.tiles?[i] = new
+                    } else if let next = enlarged(new, from: tiles[i], of: page, &board, id) {
+                        // No room for it here: it is told on, as large as it is wanted, on the next page.
+                        events.append(.made(page: next))
+                        (at, page) = (next, board[next]!)
+                        before[at] = (page.title, page.tiles, page.order)
+                    }
+                }
+            } else if let new = Tile.free(Tile(id: tile, place) ?? Tile(id: tile, [1, 1, 1, 1])!, beside: tiles) {
+                page.tiles?.append(new)
+                (madeTile, wishes[tile]) = (tile, Tile(id: tile, place)?.at)
+            }
+        }
         if !title.isEmpty, title != page.title, page.title.isEmpty || isWhole { page.title = title }
         let there = page.items, known = min(known[at] ?? 0, page.steps.count)
         // Only what is seen counts, and what is there can always be changed. The page is full: what was drawn of this step stays.
         let adds = items.count { !$0.isEraser }, seen = page.lines.reduce(0) { $0 + $1.count }
-        if adds > 0, seen + adds > Self.most {
+        if adds > 0, seen + adds > (board.likeness != nil ? Self.mostCopied : board.style.isArt ? Self.mostPainted : Self.most) {
             isFull = true
             board[at] = whole
             if isWhole { open = nil }
             return events
         }
-        var drawn = Pad.solid(page.changed(Pad.drawn(items, after: there), known: known), named: name)
+        if page.isStoryboard, let i = page.tiles?.firstIndex(where: { $0.id == tile }) {
+            if let tone = items.last(where: { $0.paper != nil })?.paper { page.tiles?[i].paper = tone == page.base ?? .light ? nil : tone }
+        }
+        if page.isStoryboard { items.removeAll { $0.paper != nil } }
+        // What it wipes off or moves is meant where it lies now that its scene has other tiles.
+        var now = page
+        if !laid.isEmpty { now.steps.append(Step(id: -1, sketch: laid)) }
+        var drawn = now.changed(Pad.drawn(items, after: there), known: known)
+        drawn = laid + Pad.solid(drawn, named: name)
         drawn = Pad.lit(drawn, over: there)
         let copies = photos.map(\.id)
         page.photos += photos
         pictures.formUnion(copies)
-        let paper = Pad.paper(there + drawn, base: page.base)
+        let paper = page.tiles.map { $0.first { $0.id == tile }?.paper ?? page.base ?? .light } ?? Pad.paper(there + drawn, base: page.base)
         for i in drawn.indices where drawn[i].inkedOn == nil && drawn[i].strong == true && drawn[i].color == nil && !drawn[i].isQuiet { drawn[i].inkedOn = paper }
         // What was drawn of it stays as it is: a line that is on the page does not become another one.
         if !isWhole, let had, drawn.count <= had.sketch.count || Array(drawn.prefix(had.sketch.count)) != had.sketch { return events }
         if drawn.isEmpty, isWhole { for o in orders { page.follow(numbered(o, page)) } }
-        guard !drawn.isEmpty || !say.isEmpty || !photos.isEmpty || !doings.isEmpty else { open = nil; board[at] = page; return events }
-        let step = Step(id: had?.id ?? id(), name: name, say: say, sketch: drawn, alive: (m["live"] as? String).flatMap(Alive.init).flatMap { $0 == .still ? nil : $0 }, faces: source?.faces ?? (m["faces"] as? String).flatMap(Faces.init), tone: source?.tone ?? (limbs.isEmpty && looks.isEmpty ? nil : (m["voice"] as? String).flatMap(Timbre.init)))
+        guard !drawn.isEmpty || !say.isEmpty || !photos.isEmpty || !doings.isEmpty || page.tiles != board[at]?.tiles else { open = nil; board[at] = page; for m in moved { events.append(.drawn(page: m.page, step: m.step, isNew: true)) }; moved = []; return events }
+        let step = Step(id: had?.id ?? id(), name: name, say: say, sketch: drawn, tile: page.isStoryboard && tile > 0 ? tile : nil, alive: (m["live"] as? String).flatMap(Alive.init).flatMap { $0 == .still ? nil : $0 }, faces: source?.faces ?? (m["faces"] as? String).flatMap(Faces.init), tone: source?.tone ?? (limbs.isEmpty && looks.isEmpty ? nil : (m["voice"] as? String).flatMap(Timbre.init)))
         page.steps.append(step)
         if mine[at]?.contains(step.id) != true { mine[at, default: []].append(step.id) }
         if isWhole {
@@ -272,7 +330,7 @@ struct Reply {
             // Things that are there take on how they move by themselves from now on.
             for d in doings where d["k"] as? String == "live" {
                 guard let live = (d["is"] as? String).flatMap(Alive.init) else { continue }
-                for n in (d["steps"] as? [Any] ?? []).compactMap({ ($0 as? NSNumber)?.doubleValue }).map({ Int(min(9999, max(0, $0))) }) where page.steps.indices.contains(n - 1) { let named = page.steps[n - 1].name.lowercased(); for root in Set(page.steps.filter { page.root($0) == page.root(page.steps[n - 1]) || !named.isEmpty && $0.name.lowercased() == named }.map(page.root)) { if let k = page.steps.firstIndex(where: { $0.id == root }) { page.steps[k].alive = live == .still ? nil : live } } }
+                for n in (d["steps"] as? [Any] ?? []).compactMap({ ($0 as? NSNumber)?.doubleValue }).map({ Int(min(9999, max(0, $0))) }) where page.steps.indices.contains(n - 1) { let named = page.steps[n - 1].name.lowercased(); for root in Set(page.steps.filter { page.root($0) == page.root(page.steps[n - 1]) || !named.isEmpty && $0.name.lowercased() == named && $0.tile == page.steps[n - 1].tile }.map(page.root)) { if let k = page.steps.firstIndex(where: { $0.id == root }) { page.steps[k].alive = live == .still ? nil : live } } }
             }
             let new = doings.filter { $0["k"] as? String == "act" }.compactMap { page.act($0, own: page.steps.last.map { page.root($0) }) }
             if !new.isEmpty { acts[at, default: []] += new }
@@ -283,10 +341,14 @@ struct Reply {
             }
             if new.contains(where: { $0.verb.brings && $0.who.contains(step.id) }) || drawn.isEmpty && !new.isEmpty { staged.insert(step.id) }
         }
+        if isWhole { page.freeTiles(keeping: tile > 0 ? tile : nil) }
+        page.uncover(since: board[at])
         board[at] = page
-        open = isWhole ? nil : (at, step.id, wasPageNew)
+        open = isWhole ? nil : (at, step.id, madeTile, wasPageNew)
         own.insert(step.id)
         if had == nil { steps += 1 }
+        for m in moved { events.append(.drawn(page: m.page, step: m.step, isNew: true)) }
+        moved = []
         events.append(.drawn(page: at, step: step.id, isNew: had == nil))
         return events
     }
@@ -316,6 +378,37 @@ struct Reply {
         }
         return out
     }
+    /// The other scenes on single tiles, when this one takes theirs. Nil when there are not enough.
+    static func room(for new: Tile, among tiles: [Tile]) -> [Tile]? {
+        let blocked = tiles.filter { $0.id != new.id && !$0.cells.isDisjoint(with: new.cells) }
+        var placed = tiles.filter { $0.id != new.id && $0.cells.isDisjoint(with: new.cells) } + [new], out: [Tile] = []
+        for t in blocked.sorted(by: { ($0.row, $0.column) < ($1.row, $1.column) }) {
+            guard var free = Tile.free(Tile(id: t.id, [t.column, t.row, 1, 1])!, beside: placed) else { return nil }
+            free.paper = t.paper
+            placed.append(free)
+            out.append(free)
+        }
+        return out
+    }
+    private mutating func enlarged(_ new: Tile, from old: Tile, of page: BoardPage, _ board: inout Board, _ id: () -> Int) -> UUID? {
+        let numbers = page.steps.indices.filter { page.steps[$0].tile == old.id && !page.lines[$0].isEmpty }
+        guard !numbers.isEmpty, let at = board.index(page.id) else { return nil }
+        var next = BoardPage(), items = page.items, way = BoardPage.way(from: old.box, to: new.box)
+        let k = min(new.box.width / old.box.width, new.box.height / old.box.height), lists = page.lines
+        (next.tiles, next.base) = ([new], page.base)
+        for n in numbers {
+            let step = Step(id: id(), name: page.steps[n].name, sketch: lists[n].map { items[$0].mapped(k, way) }, tile: new.id)
+            next.steps.append(step)
+            own.insert(step.id)
+        }
+        (items, way) = ([], { $0 })
+        board.pages.insert(next, at: at + 1)
+        overflow[page.id] = overflow[page.id] ?? next.id
+        moved.append(contentsOf: next.steps.map { (next.id, $0.id) })
+        return next.id
+    }
+    /// Steps that were put on a page all at once, to be told of.
+    private var moved: [(page: UUID, step: Int)] = []
     /// A small copy of a reference photo, to point at a part of it on a later page.
     private func copied(_ m: [String: Any], _ board: Board) -> Photo? {
         let n = Int(min(999, max(0, (m["page"] as? NSNumber)?.doubleValue ?? 0))), b = (m["box"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }.map { min(2, max(0, $0 / Pad.scale)) }

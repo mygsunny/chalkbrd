@@ -25,7 +25,11 @@ import UniformTypeIdentifiers
     @ObservationIgnored var hideBoard: () -> Void = {}
     @ObservationIgnored var showSettings: () -> Void = {}
 
-    var showsLibrary = false { didSet { if showsLibrary != oldValue { applyVisible() } } }
+    var showsLibrary = false { didSet { if showsLibrary != oldValue { picksStyle = false; applyVisible() } } }
+    /// The styles are open, and the bar is away for as long.
+    var picksStyle = false
+    /// How far from the left of the board the button for them is.
+    var styleButton: CGFloat = 0
     /// Goes up when the typing field is asked for from the menu.
     var wantsField = 0
     var showsStrip = false
@@ -59,7 +63,16 @@ import UniformTypeIdentifiers
         center.eagerness = { preferences.value.eagerness }
         center.choice = { preferences.value.chosen }
         center.mayShare = { preferences.value.sharesPhotos }
+        // "Animate them, they sit down and eat": said with a photo on the page.
+        center.takesOver = { [unowned self] words in
+            guard center.board.likeness == nil, let p = center.page.photos.last, Words.wantsLife(words), let data = store.photo(p.file, of: center.board.id), let image = Picture.image(from: data) else { return false }
+            bringToLife(image, then: words)
+            return true
+        }
         hand.mode = { preferences.value.handMode }
+        center.handMode = { preferences.value.handMode }
+        hand.lastInk = { preferences.value.lastInk }
+        hand.keepInk = { if preferences.value.lastInk != $0 { preferences.value.lastInk = $0 } }
         hand.choose = { preferences.value.handMode = $0 }
         hand.tray.onMoved = { preferences.value.trayMoved = $0 }
         center.marks = { [unowned self] in hand.take($0) }
@@ -76,6 +89,7 @@ import UniformTypeIdentifiers
         center.animates = { preferences.value.animates }
         center.movesLively = { preferences.value.movesLively }
         center.livesOn = { preferences.value.livesOn }
+        center.showsTitles = { preferences.value.showsTitles }
         center.newStyle = { preferences.value.drawingStyle }
         center.models = { [account] in try await account.currentModels() }
         center.onProblem = { [account] in if [.signedOut, .unsupportedAccount, .notInstalled].contains($0.kind) { account.reconnect() } }
@@ -102,6 +116,12 @@ import UniformTypeIdentifiers
     func start() {
         account.start()
         store.load()
+        center.demo = { BoardPage.demo }
+        center.isDrawnOn = { [unowned self] in hand.isOn }
+        center.guide = { [unowned self] style, isGrid in
+            guard account.readiness == .ready || account.readiness == .connecting, style != .painted else { return nil }
+            return GuideLook(style: style, keys: preferences.value.talkKeys.keys.parts, showsKeys: preferences.value.talksWithKeys, isGrid: isGrid, opensAtEdges: preferences.value.stripOnHover)
+        }
         if let last = preferences.lastBoard, store.has(last), store.card(last)?.trashed == nil { center.open(last) } else { center.setStyleQuietly(preferences.value.drawingStyle) }
         Picture.warmUp()
         // Put somewhere before its display was noted: that was this one.
@@ -115,6 +135,7 @@ import UniformTypeIdentifiers
         narrator.close()
         await store.finishWriting()
         await account.stop()
+        await center.painter?.provider.shutdown()
     }
     /// The sentences of the board as they were heard.
     func saveVoice() {
@@ -143,7 +164,7 @@ import UniformTypeIdentifiers
         }
         ear.onWriting = { [unowned self] in isWriting = $0 }
         // Who and what is on the board: "Pip" is no "pip".
-        ear.hints = { [unowned self] in center.board.pages.flatMap(\.steps).map(\.name).filter { !$0.isEmpty } + [center.board.title].filter { !$0.isEmpty } }
+        ear.hints = { [unowned self] in center.board.withoutDemo.pages.flatMap(\.steps).map(\.name).filter { !$0.isEmpty } + [center.board.title].filter { !$0.isEmpty } }
         center.onDeaf = { [unowned self] in ear.isDeaf = $0 && !AudioInput.hasHeadphones }
         talk.takesMouse = { [unowned self] in hand.isOn || window?.isKeyWindow == true }
         talk.limit = { [unowned self] in preferences.value.silenceLimit }
@@ -221,7 +242,9 @@ import UniformTypeIdentifiers
     private var trayLook: Tray.Look { let p = preferences.value; return Tray.Look(place: p.tray, moved: p.trayMoved, isUpright: p.trayUpright, fan: p.trayFan, style: p.chalkStyle, size: p.chalkSize * Tray.larger, spacing: p.dockSpacing, lightning: p.trayLightning, glow: p.trayGlow) }
     /// The keys are held, or the microphone is open: the chalk, the eraser and the rainbow fly to the edge of the screen.
     private func handOut() {
-        guard !hand.isOn, window?.isVisible == true, !showsLibrary, let screen = window?.screen ?? NSScreen.main else { return }
+        // The chalk is for a blank page and not for the demo.
+        center.dropDemo()
+        guard !hand.isOn, center.board.style.takesHand, window?.isVisible == true, !showsLibrary, let screen = window?.screen ?? NSScreen.main else { return }
         let from = chalk.whereabouts
         hand.isFree = isOpen
         hand.begin()
@@ -239,7 +262,7 @@ import UniformTypeIdentifiers
         let p = preferences.value, isSeen = window?.isVisible == true && (NSApp.isActive || Launch.isTest) && !showsLibrary && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, mode: Chalk.Mode? = p.cursorLook == .single ? (p.singleTool == .chalk ? .single : nil) : p.cursorLook.chalk
         // The chalk that somebody draws with is away as well while there is nothing to draw on, and comes back.
         if hand.isOn {
-            let mayDraw = window?.isVisible == true && window?.isMiniaturized == false && (NSApp.isActive || Launch.isTest) && !showsLibrary
+            let mayDraw = window?.isVisible == true && window?.isMiniaturized == false && (NSApp.isActive || Launch.isTest) && !showsLibrary && center.board.style.takesHand
             if !mayDraw { hand.isHidden = true } else if hand.isHidden || !hand.tray.isOut, let screen = window?.screen { hand.isHidden = false; hand.tray.open(trayLook, on: screen, from: chalk.whereabouts); hand.pickUp() } else if let screen = window?.screen { hand.tray.move(to: screen); hand.tray.show(trayLook) }
         }
         if !hand.isOn || hand.isHidden, hand.tray.isOut { hand.tray.close { [weak self] in self?.applyVisible() } }
@@ -273,11 +296,51 @@ import UniformTypeIdentifiers
         center.ask(text)
     }
 
+    // MARK: A picture comes to life (alpha)
+
+    /// A photo that waits for the question whether it may go to ChatGPT, and what is to happen in it. Nil: it is only put on the page.
+    @ObservationIgnored private var lifeWords: String?
+    @ObservationIgnored private var lifeLook: PaintedLook??
+    /// The picture whose style is being chosen: its own, or painted as anime.
+    var asksForLook: (image: CGImage, words: String)?
+    func bringToLife(_ image: CGImage, then words: String = "", as look: PaintedLook?? = nil) {
+        guard preferences.value.sharesPhotos else { (lifeWords, lifeLook, asksToShare) = (words, look, image); return }
+        // Said already, or asked for.
+        guard let look = look ?? Words.look(words) else { asksForLook = (image, words); return }
+        Task {
+            guard let jpeg = await Picture.jpeg(image, area: 4e6), let small = Picture.image(from: jpeg) else { return }
+            showsLibrary = false
+            center.bringToLife(small, jpeg, then: words, as: look)
+        }
+    }
+    func live(as look: PaintedLook?) { if let a = asksForLook { asksForLook = nil; bringToLife(a.image, then: a.words, as: .some(look)) } }
+    /// Chosen in the palette. A photo that lies on the page is what it is about; else it begins with what is said, or with a photo that is added then.
+    func paint(in look: PaintedLook) {
+        if center.board.likeness == nil, !center.page.photos.isEmpty { return bringPictureToLife(as: look) }
+        center.beginPainted(look)
+        showsLibrary = false
+        wantsField += 1
+        center.tell("\(look.title): say what happens, or add a photo of who it is about.")
+    }
+    /// The photo that lies on the page, or one that is chosen. `look`: chosen already, in the palette.
+    func bringPictureToLife(as look: PaintedLook? = nil) {
+        // Not chosen yet is not the same as its own style.
+        let wish: PaintedLook?? = look == nil ? nil : .some(look)
+        if center.board.likeness == nil, let p = center.page.photos.last, let data = store.photo(p.file, of: center.board.id), let image = Picture.image(from: data) { return bringToLife(image, as: wish) }
+        let panel = NSOpenPanel()
+        (panel.allowedContentTypes, panel.allowsMultipleSelection, panel.message) = (Picture.kinds, false, look.map { "Choose a photo for \($0.title). Everyone in it is painted anew, on a new board." } ?? "Choose a picture. Its characters and its room are drawn again as parts that can move, on a new board.")
+        run(panel) { [unowned self] in
+            guard let url = panel.url else { return }
+            if let data = try? Data(contentsOf: url), let image = Picture.image(from: data) { bringToLife(image, as: wish) } else { center.tell("This file is not a picture.") }
+        }
+    }
+
     // MARK: Photos
 
     /// A photo goes to ChatGPT with the next request, which is said once.
     var asksToShare: CGImage?
     func add(photo image: CGImage) {
+        if let look = center.awaits { return bringToLife(image, as: .some(look)) }
         guard preferences.value.sharesPhotos else { asksToShare = image; return }
         Task {
             guard let jpeg = await Picture.jpeg(image), let small = Picture.image(from: jpeg), let id = center.addPhoto(small, jpeg) else { return }
@@ -288,9 +351,11 @@ import UniformTypeIdentifiers
     func share(_ yes: Bool) {
         let image = asksToShare
         asksToShare = nil
-        guard yes, let image else { return }
+        let look = lifeLook
+        lifeLook = nil
+        guard yes, let image else { lifeWords = nil; return }
         preferences.value.sharesPhotos = true
-        add(photo: image)
+        if let words = lifeWords { lifeWords = nil; bringToLife(image, then: words, as: look) } else { add(photo: image) }
     }
     func add(photoFile url: URL) {
         let isOpen = url.startAccessingSecurityScopedResource()
@@ -302,8 +367,33 @@ import UniformTypeIdentifiers
         (panel.allowedContentTypes, panel.allowsMultipleSelection, panel.message) = (Picture.kinds, false, "Choose a photo to put on the page.")
         run(panel) { [unowned self] in if let url = panel.url { add(photoFile: url) } }
     }
+    /// A test copy has one of its own and leaves alone what somebody has copied on this Mac.
+    @ObservationIgnored private(set) lazy var clipboard = Launch.isTest ? NSPasteboard.withUniqueName() : .general
+    private static let things = NSPasteboard.PasteboardType(Clip.kind)
+    @discardableResult func copyThings(_ ids: [LayerID]) -> Bool {
+        let c = center.clip(ids)
+        guard !c.isEmpty, let data = try? JSONEncoder().encode(c) else { return false }
+        clipboard.clearContents()
+        clipboard.setData(data, forType: Self.things)
+        // Other apps get a picture of them.
+        var page = center.page
+        page.hidden = Set(page.layers.map(\.id)).subtracting(ids)
+        if let picture = Export.marked(page, center.board.style, Spot(), page.frame(ids).insetBy(dx: -0.02, dy: -0.02).intersection(CGRect(x: 0, y: 0, width: 1, height: Pad.height)), photo: photo), let png = NSBitmapImageRep(data: picture)?.representation(using: .png, properties: [:]) { clipboard.setData(png, forType: .png) }
+        return true
+    }
+    func cutThings(_ ids: [LayerID]) { if copyThings(ids) { center.remove(ids) } }
+    func duplicateThings(_ ids: [LayerID]) { center.paste(center.clip(ids), named: "duplicate") }
+    var canPaste: Bool { clipboard.availableType(from: [Self.things, .png, .tiff, .fileURL, .string]) != nil }
+    /// Things, a picture, or words, which come to where one types.
+    func pasteAnything() {
+        if let data = clipboard.data(forType: Self.things), let c = try? JSONDecoder().decode(Clip.self, from: data) { center.paste(c); return }
+        if pastePhoto() { return }
+        guard let words = clipboard.string(forType: .string), !words.isEmpty else { return center.tell("There is nothing to paste.") }
+        command += words
+        wantsField += 1
+    }
     @discardableResult func pastePhoto() -> Bool {
-        let board = NSPasteboard.general
+        let board = clipboard
         if let url = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingContentsConformToTypes: [UTType.image.identifier]]) as? [URL])?.first { add(photoFile: url); return true }
         guard let data = board.data(forType: .png) ?? board.data(forType: .tiff), let image = Picture.image(from: data) else { return false }
         add(photo: image)
@@ -347,7 +437,7 @@ import UniformTypeIdentifiers
         movie = (0, task)
     }
     func exportPicture() {
-        let panel = NSSavePanel(), page = center.page
+        let panel = NSSavePanel(), page = center.page.bare
         (panel.allowedContentTypes, panel.nameFieldStringValue) = ([.png], Export.name(page.title.isEmpty ? center.board.title : page.title) + ".png")
         run(panel) { [unowned self] in
             guard let url = panel.url, let data = Export.png(page, center.board, photo: photo) else { return }
@@ -379,8 +469,8 @@ import UniformTypeIdentifiers
         center.open(id)
         showsLibrary = false
     }
-    func newBoard() {
-        center.newBoard()
+    func newBoard(_ style: DrawingStyle? = nil) {
+        center.newBoard(style)
         showsLibrary = false
     }
 }

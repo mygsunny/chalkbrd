@@ -150,16 +150,30 @@ enum DebugHook {
             let start = ContinuousClock.now, text = await ear.finish()
             Log.line("dictated \((ContinuousClock.now - start) / .milliseconds(1)) ms \(URL(filePath: f).lastPathComponent) | \(text)")
             Microphone.recording = nil
+        case "careful": let n = rest.split(separator: " "); c.careful = { (n.first.map(String.init), n.count > 1 ? Int(n[1]) ?? 1 : 1, n.count > 2) }
         // With an API key in place of the sign-in: "with-key on|off"; "key words" keeps one in the memory of this copy alone.
         case "with-key": s.preferences.value.usesKey = rest != "off"; try? await Task.sleep(for: .seconds(2)); Log.line("account \(s.account.title) | \(s.account.detail) | \(s.account.models.map(\.id))")
         case "key": s.account.keep(key: rest.isEmpty ? nil : rest); try? await Task.sleep(for: .seconds(3)); Log.line("account \(s.account.title) | \(s.account.detail)")
         case "models": for m in (try? await s.account.currentModels()) ?? [] { Log.line("model \(m.id) efforts \(m.efforts.map(\.id).joined(separator: ",")) tiers \(m.tiers.map(\.id).joined(separator: ",")) default \(m.isDefault)") }
+        case "look-again": c.lookAgain()
+        case "choose-look": if let d = try? Data(contentsOf: URL(filePath: rest)), let i = Picture.image(from: d) { s.preferences.value.sharesPhotos = true; s.bringToLife(i, then: "they sit down") }
+        case "in-style": if let t = try? String(contentsOf: URL(filePath: rest), encoding: .utf8) { c.newBoard(.copied); c.beginLike(t) }
+        case "life":
+            let part = rest.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            if let data = try? Data(contentsOf: URL(filePath: part[0])), let image = Picture.image(from: data), let jpeg = await Picture.jpeg(image) { c.bringToLife(image, jpeg, then: part.count > 1 ? part[1] : "", as: part.count > 2 ? PaintedLook(rawValue: part[2]) : nil) }
+        // "paint out.png | one.jpg, two.jpg | words": the image tool alone, for the samples of the looks.
+        case "paint":
+            let part = rest.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            if part.count == 3, let painter = c.painter { if painter.model.isEmpty { painter.model = c.choice().resolved(in: (try? await c.models()) ?? []).model ?? "" }; do { try await painter.paint(part[2], part[1].split(separator: ",").compactMap { try? Data(contentsOf: URL(filePath: $0.trimmingCharacters(in: .whitespaces))) }).write(to: URL(filePath: part[0])) } catch { Log.line("paint failed \(error)") } }
+        case "look": if let l = PaintedLook(rawValue: rest) { s.paint(in: l) }
         case "photo": s.add(photoFile: URL(filePath: rest)); try? await Task.sleep(for: .seconds(1.5))
         case "move-photo": let n = rest.split(separator: " ").compactMap { Double($0) }; if let p = c.page.photos.last, n.count == 3 { c.movePhoto(p.id, to: CGRect(x: n[0], y: n[1], width: n[2], height: n[2] * p.box.height / p.box.width)) }
         case "style": if let x = DrawingStyle(rawValue: rest) { c.setStyle(x) }
+        case "storyboard": c.setStoryboard(rest != "off")
         case "page": c.perform(.page(Int(rest) ?? 1))
+        case "add-page": c.addPage()
         case "strip": s.showsStrip = rest != "off"
-        case "begin": if let x = DrawingStyle(rawValue: rest) { s.newBoard(); c.setStyleQuietly(x) }
+        case "begin": if let x = DrawingStyle(rawValue: rest) { s.newBoard(x); c.setStyle(x) }
         // The film of the page, or how it lives, as pictures at these moments: "film name 0 1.5 3".
         case "film":
             // CHALK_FILM: how many dots wide.
@@ -169,7 +183,7 @@ enum DebugHook {
                 let v = SKView(frame: CGRect(x: 0, y: 0, width: wide, height: wide * Pad.height)); v.allowsTransparency = true
                 scene.size = v.frame.size
                 for m in n.dropFirst() { guard let t = Double(m) else { continue }; scene.still(at: t); if let image = v.texture(from: scene, crop: CGRect(origin: .zero, size: v.frame.size))?.cgImage() {
-                    let all = ImageRenderer(content: ZStack { PaperView(paper: c.paper, style: c.board.style, k: wide / Pad.wide); Image(decorative: image, scale: 1).resizable().frame(width: wide, height: wide * Pad.height) }.frame(width: wide, height: wide * Pad.height))
+                    let all = ImageRenderer(content: ZStack { PaperView(paper: c.paper, style: c.board.style, k: wide / Pad.wide); Image(decorative: image, scale: 1).resizable().frame(width: wide, height: wide * Pad.height); ArtFinish(style: c.board.style, k: wide / Pad.wide) }.frame(width: wide, height: wide * Pad.height))
                     if let out = all.cgImage { try? NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:])?.write(to: folder.appending(path: "\(name)-\(m).png")) } } }
             } else { Log.line("film none") }
         // A click into the window of the styles, in its points from the top left.
@@ -179,7 +193,8 @@ enum DebugHook {
             // A third number: scrolled by so much instead.
             if n.count > 2 { func scroll(_ v: NSView) { if let s = v as? NSScrollView { s.contentView.scroll(to: NSPoint(x: 0, y: n[2])); s.reflectScrolledClipView(s.contentView) } else { v.subviews.forEach(scroll) } }; scroll(v); return }
             for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { if let e = NSEvent.mouseEvent(with: kind, location: NSPoint(x: n[0], y: v.bounds.height - n[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) } }
-        case "styles": let w = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false); w.title = "Styles"; w.isReleasedWhenClosed = false; w.contentView = NSHostingView(rootView: StylePicker(studio: s)); w.setContentSize(w.contentView!.fittingSize); w.orderBack(nil)
+        case "picker": s.picksStyle = rest != "off"
+        case "styles": let w = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false); w.title = "Styles"; w.isReleasedWhenClosed = false; w.contentView = NSHostingView(rootView: StylePicker(studio: s) { w.orderOut(nil) }); w.setContentSize(w.contentView!.fittingSize); w.orderBack(nil)
         // "movie movie|gif|page name [one] [plain] [said] [music]": 720p, waits until it is there and says how long it took.
         case "movie":
             let n = rest.split(separator: " ").map(String.init)
@@ -198,7 +213,7 @@ enum DebugHook {
                 while s.movie != nil { try? await Task.sleep(for: .milliseconds(50)) }
                 Log.line("movie \(n[1]) in \(ContinuousClock.now - start)")
             }
-        // The title and the end as they lie before and after the story, in all pens. "cards a longer title" tries another one.
+        // The title and the end as they lie before and after the story; a drawing made with a pen in all pens. "cards a longer title" tries another one.
         // The title and the end of the open board in its own style.
         case "movie-card":
             let size = CGSize(width: 1200, height: 750), page = c.board.pages[0].beforeFilm ?? c.board.pages[0]
@@ -210,7 +225,7 @@ enum DebugHook {
         case "cards":
             var board = c.board
             if !rest.isEmpty { board.title = rest }
-            for style in DrawingStyle.pens { for card in [MovieCard.title(board), .end(board)].compactMap({ $0 }) {
+            for style in board.style.isArt ? [board.style] : DrawingStyle.pens { for card in [MovieCard.title(board), .end(board)].compactMap({ $0 }) {
                 let size = CGSize(width: 768, height: 480), page = board.pages[0]
                 guard let ground = card.ground(page, style, size, photo: s.photo) else { continue }
                 let all = card.lines(page, style, size)
@@ -226,6 +241,33 @@ enum DebugHook {
             s.preferences.value.movesLively = n.first == "lively"
             if n.last == "again" { c.moveAnew(calm: n.first != "lively") }
         case "layers": s.showsLayers = rest != "off"
+        // "move-thing dx dy": what is picked is dragged that far, in thousandths of the page, and put down as the mouse does it.
+        case "titles": s.preferences.value.showsTitles = rest != "off"
+        case "handles-style": s.preferences.value.handlesInStyle = rest != "off"
+        case "handles": s.preferences.value.handleStrength = Double(rest) ?? 0.35
+        case "name-size": s.preferences.value.nameSize = Double(rest) ?? 44
+        case "move-thing":
+            let n = rest.split(separator: " ").compactMap { Double($0).map { $0 / 1000 } }
+            if n.count == 2, let id = c.selected, let box = c.layers.first(where: { $0.id == id })?.box {
+                for i in 1...20 { c.dragged = (id, CGPoint(x: n[0] * Double(i) / 20, y: n[1] * Double(i) / 20), 1, 0, box); try? await Task.sleep(for: .milliseconds(16)) }
+                try? await Task.sleep(for: .milliseconds(200))
+                Log.line("dropped")
+                if let d = c.dragged { c.dragged = nil; c.moveLayer(d.id, by: d.by) }
+            }
+        case "flip": if let id = c.selected { c.flipLayer(id, isUpsideDown: rest == "down") }
+        case "turn-thing": if let id = c.selected, let a = Double(rest) { c.turnLayer(id, by: a * .pi / 180) }
+        case "hold-turn": if let id = c.selected, let a = Double(rest), let box = c.layers.first(where: { $0.id == id })?.box { c.dragged = a == 0 ? nil : (id, .zero, 1, a * .pi / 180, box) }
+        case "joints": if let id = c.selected, let w = s.window { let f = s.hand.frame; for j in c.page.joints(id) { Log.line("joint \(j.id) at \(Int(f.minX + j.tip.x * f.width)) \(Int(f.minY + j.tip.y * f.width)) of \(Int(w.frame.width)) pivot \(Int(f.minX + j.pivot.x * f.width)) \(Int(f.minY + j.pivot.y * f.width)) lines \(j.lines.sorted())") } }
+        // "keystroke a command" or "keystroke c control": pressed on the board, through the queue as from a keyboard.
+        case "keystroke":
+            let n = rest.split(separator: " ").map(String.init), codes: [String: UInt16] = ["a": 0, "c": 8, "x": 7, "v": 9, "d": 2, "z": 6, "y": 16]
+            var flags: NSEvent.ModifierFlags = []
+            if n.contains("command") { flags.insert(.command) }; if n.contains("control") { flags.insert(.control) }; if n.contains("shift") { flags.insert(.shift) }
+            if let k = n.first, let code = codes[k], let w = s.window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: k, charactersIgnoringModifiers: k, isARepeat: false, keyCode: code) { if !(NSApp.mainMenu?.performKeyEquivalent(with: e) == true && flags.contains(.command)) { NSApp.postEvent(e, atStart: false) }; try? await Task.sleep(for: .milliseconds(250)) }
+            Log.line("key \(rest) picked \(c.chosen.count) of \(c.layers.count): \(c.layers.map(\.name))")
+        case "tilt": Log.line("tilt \(c.page.tilt(c.chosen) * 180 / .pi)"); if let b = c.layers.first(where: { $0.id == c.selected })?.box, let w = s.window { let f = s.hand.frame; Log.line("knob \(Int(f.minX + b.maxX * f.width + 19)) \(Int(f.minY + b.minY * f.width - 19)) middle \(Int(f.minX + b.midX * f.width)) \(Int(f.minY + b.midY * f.width)) \(Int(w.frame.width))") }
+        case "original": if let id = c.selected { c.showDrawing(id, rest != "off") }
+        case "remove": if let id = c.selected { c.removeLayer(id) }
         case "pick": c.select(c.layers.last { $0.name.localizedCaseInsensitiveContains(rest) }?.id)
         case "arrange": let p = rest.split(separator: " "); if let id = c.selected, let n = p.first.flatMap({ Int($0) }) { c.arrangeLayer(id, to: n) }
         case "library": c.save(); await s.store.finishWriting(); s.showsLibrary = rest != "off"
@@ -248,13 +290,23 @@ enum DebugHook {
             let hit = v.hitTest(NSPoint(x: n[0], y: v.isFlipped ? n[1] : v.bounds.height - n[1]))
             for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { if let e = NSEvent.mouseEvent(with: kind, location: NSPoint(x: n[0], y: w.frame.height - n[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e); try? await Task.sleep(for: .milliseconds(120)) } }
             Log.line("click \(rest) on \(hit.map { String(describing: type(of: $0)).prefix(24) } ?? "nothing") picked \(c.layers.first { $0.id == c.selected }?.name ?? "nothing") strip \(s.showsStrip) layers \(s.showsLayers)")
+        // "mouse-drag x y dx dy": pressed there on the board, in points from its top left, moved and let go.
+        case "mouse-drag":
+            let n = rest.split(separator: " ").compactMap { Double($0) }
+            guard n.count == 4, let w = s.window else { return }
+            let flags: NSEvent.ModifierFlags = rest.hasSuffix("shift") ? .shift : []
+            for i in 0...11 { let k = Double(min(i, 10)) / 10, kind: NSEvent.EventType = i == 0 ? .leftMouseDown : i == 11 ? .leftMouseUp : .leftMouseDragged
+                if let e = NSEvent.mouseEvent(with: kind, location: NSPoint(x: n[0] + n[2] * k, y: w.frame.height - n[1] - n[3] * k), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            Log.line("dragged, picked \(c.layers.filter { c.isChosen($0.id) }.map(\.name))")
         // The hand, without the microphone: "hand on", "hand off words…", "hand take red|rainbow|eraser|none", "hand line x y x y …" in the places of the page (0 to 1000), "hand ring x y rx ry", "hand told", "hand mode asIs".
         case "hand":
             let n = rest.split(separator: " ", maxSplits: 1).map(String.init), more = n.count > 1 ? n[1] : "", f = s.hand.frame
             func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: f.minX + x / 1000 * f.width, y: f.minY + y / 1000 * f.width) }
             switch n.first {
             case "on": s.testHand(true)
-            case "off": s.hand.lift(); s.testHand(false); _ = c.testHanded(more)
+            case "off": s.hand.lift(); s.testHand(false); if !c.testHanded(more) { c.ask(more) }
             case "take": s.hand.tray.take(more == "none" ? nil : more == "eraser" ? .eraser : HandInk(rawValue: more).map(Tray.Tool.chalk))
             case "line":
                 let v = more.split(separator: " ").compactMap { Double($0) }, p = HandShape.dense(stride(from: 0, to: v.count - 1, by: 2).map { at(v[$0], v[$0 + 1]) }, step: 6)

@@ -4,14 +4,15 @@ import Foundation
 /// Nothing of a living creature is left behind when it moves. Worked out for the stage alone, from what was drawn; the page itself stays as it is.
 nonisolated extension BoardPage {
     /// 1. A creature is no cloth: the wind does not bend its trunk while its head and wings keep still. It goes up and down, or breathes, as a whole; who has legs stays on them.
-    /// 2. What lies on a wing, a head or a leg belongs to it, also when nobody said so: the dots of a butterfly go with its wings.
+    /// 2. What lies on a wing, a head or a leg belongs to it, also when nobody said so: the dots of a butterfly go with its wings. A row of dots over two wings becomes two rows.
     /// 3. Where a line lies on two wings and cannot be parted, those wings do not turn.
     func glued() -> BoardPage {
-        var out = self
+        var out = self, new = (steps.map(\.id).max() ?? 0) + 1
+        var added: [Step] = []
         let replaced = Set(items.compactMap(\.replaces))
         var start: [Int: Int] = [:], n = 0
         for s in steps { start[s.id] = n; n += s.sketch.count }
-        for (_, all) in Dictionary(grouping: steps.indices, by: { root(steps[$0]) }) {
+        for (body, all) in Dictionary(grouping: steps.indices, by: { root(steps[$0]) }) {
             let lines = all.flatMap { steps[$0].sketch }
             let limbs = Set(lines.compactMap(\.limb)).filter { ![.cloth, .hair].contains($0.kind) }
             guard !limbs.isEmpty || lines.contains(where: { $0.face != nil }) else { continue }
@@ -35,10 +36,21 @@ nonisolated extension BoardPage {
                 let wings = counts.filter { $0.key.kind == .wing }
                 // A filled shape over several wings is the trunk they are fixed to.
                 guard !l.isArea, wings.count > 1, on.allSatisfy({ $0?.kind == .wing }) || wings.values.reduce(0, +) * 100 >= p.count * 60 else { continue }
-                locked.formUnion(wings.keys)
+                // A row of single dots is the same in two pieces.
+                if case .line(let q, let tip, false, let smooth) = l.shape, l.paint?.manner == "dot", q.count == p.count {
+                    // One between two wings goes with the nearer.
+                    let whose = q.enumerated().map { k, c in on[k] ?? wings.keys.min { a, b in hypot(a.pivot.x - c.x, a.pivot.y - c.y) < hypot(b.pivot.x - c.x, b.pivot.y - c.y) }! }
+                    for (k, limb) in wings.keys.sorted(by: { $0.number < $1.number }).enumerated() {
+                        var piece = l
+                        (piece.limb, piece.shape) = (limb, .line(zip(q, whose).filter { $0.1 == limb }.map(\.0), tip: tip, closed: false, smooth: smooth))
+                        if k == 0 { out.steps[i].sketch[j] = piece } else { added.append(Step(id: new, sketch: [piece], tile: steps[i].tile, on: body, alive: nil)); new += 1 }
+                    }
+                } else { locked.formUnion(wings.keys) }
             } }
             if !locked.isEmpty { for i in all { for j in out.steps[i].sketch.indices where out.steps[i].sketch[j].limb.map(locked.contains) == true { out.steps[i].sketch[j].limb = nil } } }
         }
+        // Behind all others: every line keeps its number.
+        out.steps += added
         return out
     }
     /// The wings of those who have one on each side, seen from above or from the front: they open and close together, towards the body.
@@ -60,7 +72,7 @@ nonisolated extension PadItem {
     /// Points of it: along a line, or around an area.
     var outline: [CGPoint] {
         switch shape {
-        case .line(let p, _, let closed, let smooth): smooth && p.count > 2 ? Brush.curve(p, closed: closed) : p
+        case .line(let p, _, let closed, let smooth): paint?.manner == "dot" ? p : smooth && p.count > 2 ? Brush.curve(p, closed: closed) : p
         case .box(let r, true): (0..<16).map { let w = Double($0) / 8 * .pi; return CGPoint(x: r.midX + r.width / 2 * cos(w), y: r.midY + r.height / 2 * sin(w)) }
         case .box(let r, false): [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
         case .many(let r): r.area

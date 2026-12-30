@@ -14,15 +14,19 @@ import SwiftUI
         photos[id] = image
         return image
     }
+    /// Turned over, a line may take the very same room.
+    private static func pose(_ i: PadItem, _ h: inout Hasher) { h.combine(i.turn); h.combine(i.size); if case .line(let p, _, _, _) = i.shape { h.combine(p.first?.x); h.combine(p.first?.y) } }
     static func key(_ page: BoardPage, _ style: DrawingStyle) -> Int {
         var h = Hasher()
-        h.combine(page.title); h.combine(style); h.combine(page.steps.map(\.id)); h.combine(page.steps.reduce(0) { $0 + $1.sketch.count })
-        for p in page.photos { h.combine(p.id); h.combine(p.box.minX); h.combine(p.box.minY); h.combine(p.box.width) }
-        h.combine(page.order); h.combine(page.hidden); h.combine(page.base)
-        for l in page.ink ?? [] { h.combine(l.id); h.combine(l.points.count) }
+        h.combine(page.title); h.combine(style); h.combine(style.texture == .chalk ? Grain.strength.chalk : 0); h.combine(page.steps.map(\.id)); h.combine(page.steps.reduce(0) { $0 + $1.sketch.count })
+        for p in page.photos { h.combine(p.id); h.combine(p.box.minX); h.combine(p.box.minY); h.combine(p.box.width); h.combine(p.turn); h.combine(p.isFlipped) }
+        h.combine(page.asDrawn)
+        h.combine(page.order); h.combine(page.hidden); h.combine(page.gone); h.combine(page.base)
+        for l in page.ink ?? [] { h.combine(l.id); h.combine(l.points.count); h.combine(l.points.first?.x); h.combine(l.points.first?.y); h.combine(l.box.width) }
         // Where everything is: a thing may have been moved.
-        for s in page.steps { for i in s.sketch { let b = i.bounds; h.combine(b.minX); h.combine(b.minY); h.combine(b.width) } }
+        for s in page.steps { for i in s.sketch { let b = i.bounds; h.combine(b.minX); h.combine(b.minY); h.combine(b.width); Self.pose(i, &h) } }
         for s in page.steps { h.combine(s.shade) }
+        for t in page.tiles ?? [] { h.combine(t.at); h.combine(t.paper) }
         return h.finalize()
     }
     func image(_ page: BoardPage, _ style: DrawingStyle, photo: @escaping (UUID) -> NSImage?) -> NSImage? {
@@ -64,10 +68,14 @@ import SwiftUI
     /// One thing on its own, drawn as large as it fits.
     func layer(_ layer: Layer, _ page: BoardPage, _ style: DrawingStyle, photo: @escaping (UUID) -> NSImage?) -> NSImage? {
         var h = Hasher()
-        h.combine(style); h.combine(layer.lines.count); h.combine(Int(layer.box.width * 500)); h.combine(Int(layer.box.height * 500)); h.combine(page.paper)
+        h.combine(style); h.combine(style.texture == .chalk ? Grain.strength.chalk : 0); h.combine(layer.lines.count); h.combine(Int(layer.box.width * 500)); h.combine(Int(layer.box.height * 500)); h.combine(page.paper)
         // Its colours: a tree that turns red is another picture.
         let items = page.items
-        for i in layer.lines { h.combine(items[i].color); h.combine(items[i].strong) }
+        // By where its lines begin inside of it, which does not change while it is only moved.
+        for i in layer.lines { h.combine(items[i].color); h.combine(items[i].strong); h.combine(items[i].turn); h.combine(items[i].size.map { Int($0 / layer.box.width) }); let b = items[i].bounds; for a in [b.origin] + { if case .line(let p, _, _, _) = items[i].shape { Array(p.prefix(1)) } else if case .many(let r) = items[i].shape { Array(r.area.prefix(1)) } else { [] } }() { h.combine(Int(((a.x - layer.box.minX) * 300).rounded())); h.combine(Int(((a.y - layer.box.minY) * 300).rounded())) } }
+        h.combine(layer.isAsDrawn)
+        if let p = page.photos.first(where: { $0.id == layer.id.photo }) { h.combine(p.turn); h.combine(p.isFlipped) }
+        if let s = layer.id.ink { for l in page.ink ?? [] where l.onSheet == s { h.combine(l.id); h.combine(l.points.count); if let a = l.points.first { h.combine(Int((a.x - layer.box.minX) * 300)); h.combine(Int((a.y - layer.box.minY) * 300)) } } }
         let key = h.finalize()
         if let old = things[layer.id], old.key == key { return old.image }
         var one = page.only(layer.id)

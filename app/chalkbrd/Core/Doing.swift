@@ -20,9 +20,9 @@ nonisolated struct Rest: Codable, Equatable {
     var isSeated = false
     /// On a chair that is seen from the side one cannot turn round.
     var isFixed = false
-    /// With the feet on the floor.
+    /// With the feet on the floor, so that the shadow stays.
     var isLow: Bool?
-    var isRaised: Bool { isSeated && isLow != true }
+    var castsNone: Bool { isSeated && isLow != true }
     /// Of the whole body, against how it stands.
     var by = CGPoint.zero, turn = 0.0, high = 1.0
     var limbs: [Limb: Bend] = [:]
@@ -168,7 +168,7 @@ nonisolated extension Choreography {
                 let b = m.bend(arm), hand = m.place(b.on(a.tip(arm), arm.pivot), feet: a.feet), from = m.place(b.on(arm.pivot, arm.pivot), feet: a.feet)
                 goal = hand
                 // A spoon points on from the hand, a little up; a cup stays level.
-                if let (near, far) = t.ends(h.grip) {
+                if turns, let (near, far) = t.ends(h.grip) {
                     let start = atan2(far.y - near.y, (far.x - near.x) * (p.isFlipped ? -1 : 1)), way = atan2(hand.y - from.y, hand.x - from.x)
                     p.rest.turn = Self.way(start, way - (cos(way) >= 0 ? 0.5 : -0.5))
                     if let r = m.rod { p.rest.turn = Self.way(start, r) }
@@ -188,7 +188,7 @@ nonisolated extension Choreography {
         still.rest = Rest(); still.turn = 0; still.limbs = [:]
         let m = a.middle, legs = a.legs, low = min(a.feet.y, m.maxY), d = a.ahead, page = d * (still.isFlipped ? -1 : 1), drop = isGround ? 0 : a.box.height * 0.012
         for l in busy { out.limbs[l] = was.limbs[l] }
-        if d != 0, var four = four(a, still, at, legs) { four.isFixed = isFixed; return four }
+        if turns, d != 0, var four = four(a, still, at, legs) { four.isFixed = isFixed; return four }
         // Hardly any leg is seen below the body, as of a penguin, a ghost or a long robe.
         let isLow = legs.isEmpty || a.feet.y - low < a.box.height * 0.06
         if isLow { out.high = legs.isEmpty ? 0.9 : 0.94 }
@@ -207,11 +207,11 @@ nonisolated extension Choreography {
                 out.limbs[l] = b
             } else {
                 let side: Double = root.x < m.midX - 0.001 ? -1 : root.x > m.midX + 0.001 ? 1 : l.number % 2 == 0 ? 1 : -1
-                out.limbs[l] = Bend(turn: -side * 0.38, high: isGround ? 0.36 : 0.62).around(root, l.pivot)
+                out.limbs[l] = Bend(turn: turns ? -side * 0.38 : 0, high: isGround ? 0.36 : 0.62).around(root, l.pivot)
             }
         }
         // The arms come to lie in the lap.
-        if d != 0 { for l in a.arms where !busy.contains(l) { let t = a.tip(l), way = Self.way(atan2(t.y - l.pivot.y, t.x - l.pivot.x), d > 0 ? 0.9 : .pi - 0.9); out.limbs[l] = Bend(turn: min(0.5, max(-0.5, way))) } }
+        if turns, d != 0 { for l in a.arms where !busy.contains(l) { let t = a.tip(l), way = Self.way(atan2(t.y - l.pivot.y, t.x - l.pivot.x), d > 0 ? 0.9 : .pi - 0.9); out.limbs[l] = Bend(turn: min(0.5, max(-0.5, way))) } }
         return out
     }
     /// An animal on four legs, seen from the side: the hind part goes down, the front legs stay where they stand.
@@ -426,7 +426,7 @@ nonisolated extension Choreography {
             let own = busy.filter { l in held.contains { $0.value.by == id && $0.value.arms.contains(l.number) && (inHand ? $0.key == thing?.id : !$0.value.isBig) } }.min { $0.number < $1.number }
             if let l = own ?? arm(a, was, to: plate, busy: busy) {
                 // The spoon goes to the plate and to the mouth, and the hand stays that far away.
-                let spoon = own == nil || inHand ? nil : held.first { $0.value.by == id && $0.value.arms.contains(l.number) }.flatMap { actors[$0.key]?.rod }, tool = spoon.map { hypot($0.a.x - $0.b.x, $0.a.y - $0.b.y) * 0.8 } ?? 0
+                let spoon = own == nil || inHand ? nil : held.first { $0.value.by == id && $0.value.arms.contains(l.number) }.flatMap { actors[$0.key]?.rod }, tool = turns ? spoon.map { hypot($0.a.x - $0.b.x, $0.a.y - $0.b.y) * 0.8 } ?? 0 : 0
                 let side = a.ahead != 0 ? a.ahead : l.pivot.x < a.middle.midX ? -1.0 : 1, dish = was.back(plate, feet: a.feet)
                 let rest = was.rest.limbs[l] ?? Bend(), low = inHand ? rest : aim(a, l, at: CGPoint(x: dish.x - side * tool * 0.5, y: dish.y - tool * 0.6), near: rest.turn), high = aim(a, l, at: CGPoint(x: a.lips.x + side * tool * 0.75, y: a.lips.y + a.box.height * 0.025 + tool * 0.4), near: low.turn, least: 0.4), b = Bend.mix(low, high, up)
                 if tool > 0 {
@@ -469,13 +469,13 @@ nonisolated extension Choreography {
             (r.look, r.lean, r.gaze) = (0, 0, .zero)
             if let to {
                 let eye = a.head.flatMap { a.limbs[$0] } ?? CGPoint(x: a.box.midX, y: a.box.minY + a.box.height * 0.3), v = { let q = final.back(to, feet: a.feet); return CGPoint(x: q.x - eye.x, y: q.y - eye.y) }(), far = max(0.001, hypot(v.x, v.y))
-                if a.head != nil {
+                if a.head != nil, turns {
                     // From the side the head goes up and down; from the front it leans to where it looks.
                     r.look = a.ahead != 0 ? (a.ahead * v.x < 0 && abs(v.x) > abs(v.y) ? 0 : a.ahead * min(0.4, max(-0.45, atan2(v.y, max(0.02, a.ahead * v.x)) * 0.7))) : min(0.24, max(-0.24, v.x / far * 0.24))
                 } else {
                     let most = min(0.008, a.box.height * 0.03)
                     r.gaze = CGPoint(x: v.x / far * most, y: v.y / far * most)
-                    r.lean = to.x >= at.x ? 0.045 : -0.045
+                    r.lean = turns ? (to.x >= at.x ? 0.045 : -0.045) : 0
                 }
             }
             out.rest = .mix(start, r, e)
@@ -562,6 +562,8 @@ nonisolated extension [CGPoint] {
 }
 
 nonisolated extension PadItem {
+    /// The shadow somebody casts on the floor: on a chair there is none.
+    var isShade: Bool { paint?.manner == "see" && limb == nil && face == nil && isArea }
     /// As it was drawn, standing.
     var upright: PadItem {
         guard let s = seated else { return self }
@@ -593,12 +595,14 @@ nonisolated extension PadItem {
         out.shape = .line(edge, tip: false, closed: true, smooth: round)
         return out.mapped(1, keepsTrace: true, on)
     }
-    /// This line of somebody who stands, as it is when they sit, hold something or look somewhere.
-    func seated(_ rest: Rest, _ bend: Bend?, about o: CGPoint) -> PadItem {
+    /// This line of somebody who stands, as it is when they sit, hold something or look somewhere. `turns`: an art that cannot turn a part moves it as a whole.
+    func seated(_ rest: Rest, _ bend: Bend?, about o: CGPoint, turns: Bool) -> PadItem {
         var out = self, own = rest
         own.limbs = [:]
         let s = Seated(shape: shape, limb: limb?.pivot, face: face?.pivot, about: o, rest: own, bend: bend)
-        if let b = bend, let pivot = limb?.pivot { out = out.reshaped(b.turn != 0) { b.on($0, pivot) } }
+        if let b = bend, let pivot = limb?.pivot {
+            if turns { out = out.reshaped(b.turn != 0) { b.on($0, pivot) } } else { let c = CGPoint(x: bounds.midX, y: bounds.midY), q = b.on(c, pivot); out = out.mapped(1, keepsTrace: true) { CGPoint(x: $0.x + q.x - c.x, y: $0.y + q.y - c.y) } }
+        }
         if rest.look != 0, let l = limb, l.kind == .head { let b = Bend(turn: rest.look), pivot = bend?.on(l.pivot, l.pivot) ?? l.pivot; out = out.reshaped(true) { b.on($0, pivot) } }
         if face?.kind == .eyes, rest.gaze != .zero { out = out.mapped(1, keepsTrace: true) { CGPoint(x: $0.x + rest.gaze.x, y: $0.y + rest.gaze.y) } }
         let body = Bend(turn: rest.turn + rest.lean, high: rest.high, by: rest.by)

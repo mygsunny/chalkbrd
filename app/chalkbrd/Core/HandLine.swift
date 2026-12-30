@@ -14,6 +14,10 @@ nonisolated struct HandLine: Codable, Equatable, Identifiable {
     var origin: UUID?
     var ink: HandInk
     var points: [CGPoint]
+    /// All that was drawn with one colour while the keys were held once is one thing on the page, and the how many-eth it is. Nil: from before 2.13, all of those are one.
+    var sheet: UUID?, number: Int?
+    static let old = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+    var onSheet: UUID { sheet ?? Self.old }
     /// The line as it was drawn, by which all its pieces are known.
     var root: UUID { origin ?? id }
     /// How wide the chalk writes.
@@ -30,7 +34,7 @@ nonisolated struct HandLine: Codable, Equatable, Identifiable {
         let gone = fine.map(isGone)
         guard gone.contains(true) else { return nil }
         var out: [HandLine] = [], run: [CGPoint] = []
-        func close() { if run.count > 1 { out.append(HandLine(origin: root, ink: ink, points: HandShape.simple(run))) }; run = [] }
+        func close() { if run.count > 1 { out.append(HandLine(origin: root, ink: ink, points: HandShape.simple(run), sheet: sheet, number: number)) }; run = [] }
         for (p, g) in zip(fine, gone) { if g { close() } else { run.append(p) } }
         close()
         return out
@@ -40,12 +44,12 @@ nonisolated struct HandLine: Codable, Equatable, Identifiable {
 /// What becomes of a drawing by hand: it stays as it is, it is polished and still the same drawing, or it is a new picture of what it shows.
 nonisolated enum HandMode: String, Codable, CaseIterable {
     case asIs, reference, generate
-    var title: String { switch self { case .asIs: "As it is"; case .reference: "Polish"; case .generate: "Generate" } }
+    var title: String { switch self { case .asIs: "As is"; case .reference: "Polish"; case .generate: "Generate" } }
     var detail: String {
         switch self {
-        case .asIs: "It stays the chalk drawing it is, until you say something about it."
-        case .reference: "Your own drawing is the reference: it comes to life with a few touch-ups, also when you say nothing."
-        case .generate: "What you drew is drawn anew in the style of the board, in the same place, also when you say nothing."
+        case .asIs: "Your own drawing, just as you drew it. Say nothing, and it stays chalk; say what it is, and it comes to life in the very shape you gave it."
+        case .reference: "Your drawing is the inspiration: its shapes and what is special about it stay, drawn better, and what went too far is put right."
+        case .generate: "What you say is drawn anew in the style of the board. Your drawing only shows where it goes, never its shape."
         }
     }
 }
@@ -68,6 +72,12 @@ nonisolated struct Spot: Equatable {
     var page: UUID?
     /// What was made meanwhile of lines that are meant: these steps.
     var made: [Int] = []
+    /// How far beside a ring or the way of the eraser a thing still counts, for the width of the page.
+    var reach = HandShape.reach / 1040
+    /// Drawn anew: these lines only say where, and their shape is told to nobody who could follow it.
+    func isPlace(_ ink: HandInk) -> Bool { mode == .generate || ink == .rainbow }
+    /// Nothing is drawn or circled now: by the words, what was drawn a while ago is meant.
+    var isEarlier = false
     var isEmpty: Bool { rings.isEmpty && ways.isEmpty && lines.isEmpty && rubs.isEmpty }
     /// All of it, with a little around it.
     static let margin = 0.025
@@ -113,6 +123,39 @@ nonisolated enum HandShape {
     }
 
     // MARK: Rings
+
+    /// Nobody circles or rubs to the point: so many points of the window around the eraser count as well.
+    static let reach = 32.0
+    /// In the ring, or not farther from its line than that.
+    static func holds(_ ring: [CGPoint], _ p: CGPoint, within far: Double) -> Bool {
+        if holds(ring, p) { return true }
+        guard far > 0, var a = ring.last else { return false }
+        for b in ring {
+            let x = b.x - a.x, y = b.y - a.y, l = x * x + y * y, t = l < 1e-12 ? 0 : min(1, max(0, ((p.x - a.x) * x + (p.y - a.y) * y) / l))
+            if hypot(p.x - a.x - x * t, p.y - a.y - y * t) <= far { return true }
+            a = b
+        }
+        return false
+    }
+    /// The end of a way that goes most of the way round something and was not closed: the newest part of it that does, closed. In points of the window.
+    static func openRing(_ path: [CGPoint], side: Double = 60) -> [CGPoint]? {
+        guard path.count > 8 else { return nil }
+        // The way there is no part of it: the roundest one counts.
+        var best: (ring: [CGPoint], fill: Double)?
+        for first in stride(from: 0, to: path.count - 8, by: max(1, path.count / 40)) {
+            let part = Array(path[first...]), s = shape(part)
+            guard s.long >= side, s.short >= side * 0.4, s.fill >= 0.45 else { continue }
+            // How far round it goes, seen from its middle. To and fro counts nothing.
+            let c = CGPoint(x: part.reduce(0) { $0 + $1.x } / Double(part.count), y: part.reduce(0) { $0 + $1.y } / Double(part.count))
+            var round = 0.0, way = 0.0, last = atan2(part[0].y - c.y, part[0].x - c.x)
+            for p in part.dropFirst() { let a = atan2(p.y - c.y, p.x - c.x); var d = a - last; if d > .pi { d -= 2 * .pi }; if d < -.pi { d += 2 * .pi }; round += d; way += abs(d); last = a }
+            // Always on in the same direction, and never through the middle: rubbing to and fro turns back.
+            let b = HandLine(ink: .gray, points: part).box, far = part.map { hypot(($0.x - b.midX) / max(1, b.width), ($0.y - b.midY) / max(1, b.height)) }
+            guard way < abs(round) * 1.12, far.min()! > far.max()! * 0.5 else { continue }
+            if abs(round) >= 1.45 * .pi, abs(round) < 2.6 * .pi, s.fill > (best?.fill ?? 0) + 0.01 { best = (part, s.fill) }
+        }
+        return best?.ring
+    }
 
     /// The loop the path has just closed, or nil: the newest step crosses an earlier part of the path, or comes back close to it. A loop is long and wide enough
     /// to be meant, and round enough to go around something: a line drawn back and forth, or an L there and back, is none.
@@ -167,6 +210,10 @@ nonisolated enum HandShape {
     static func meansDrawing(_ words: String) -> Bool {
         words.contains(/\b(?:this|that|these|those|it|its|he|him|his|she|her|they|them|their|my|drawing|picture|drew)\b/.ignoresCase()) || words.contains(/这|那|它|他|她|画的|這|畫的/)
     }
+    /// Said of the drawing that was clicked. "His friend" in a story is not.
+    static func meansPicked(_ words: String) -> Bool { words.contains(/\b(?:this|that|it|him|her)\b/.ignoresCase()) || words.contains(/这|那|它|他|她|這/) || namesDrawing(words) }
+    /// Said of several that were picked. "They walk home" in a story is not.
+    static func meansPickedOnes(_ words: String) -> Bool { words.contains(/\b(?:these|those|them)\b/.ignoresCase()) || words.contains(/这些|那些|它们|他们|這些|那些|它們|他們/) || meansPicked(words) }
     /// Later on only words that name the drawing itself mean it: "his friend" in a story does not.
     static func namesDrawing(_ words: String) -> Bool {
         words.contains(/\b(?:(?:my|this|that|the) (?:drawing|picture|sketch|doodle|chalk)|what I (?:drew|have drawn)|I drew|start over|start again|try again)\b/.ignoresCase()) || words.contains(/我画的|我畫的|这幅画|這幅畫|我的画|我的畫/)
@@ -176,6 +223,14 @@ nonisolated enum HandShape {
         let w = words.lowercased().split { $0.isWhitespace || ",.!?;:，。！？".contains($0) }.joined(separator: " ")
         if w.contains(/\b(?:instead|replace|draw|make|put|add|turn|change|give)\b/) || w.contains(/换成|改成|画|換成|改成|畫/) && !w.contains(/重新画|重画|重新畫|重畫|画的|畫的|这幅画|這幅畫/) { return false }
         return w.contains(/^(?:oh |oops |no |okay |ok |please |can you |could you |now |just )*(?:remove|delete|erase|wipe|clear (?:this|that|it|the|my|all|everything)|take away|take .{1,30} away|get rid of|rub out|scrap|cancel)\b/) || w.contains(/\b(?:start over|start again|do over|try again)\b/) || w.contains(/擦掉|去掉|删掉|删除|刪掉|刪除|拿掉|清掉|重新画|重画|重新畫|重畫/)
+    }
+    /// The words say what it is: "a cat", "this is my dog". Not in "make it real", where only the drawing tells.
+    static func saysWhat(_ words: String) -> Bool {
+        let filler: Set<String> = ["a", "an", "the", "this", "that", "these", "those", "it", "its", "is", "are", "be", "here", "there", "make", "draw", "put", "do", "bring", "turn", "into", "to", "life", "real", "alive", "me", "my", "mine", "i", "you", "can", "could", "please", "now", "just", "like", "for", "in", "on", "of", "and", "up", "drawing", "picture", "sketch", "doodle", "one", "thing", "generate", "finish", "better", "nice", "nicer", "good", "beautiful", "pretty", "colorful", "colourful", "drew", "have", "drawn", "what", "see", "ok", "okay", "yes", "so", "with", "color", "colour", "colors", "colours", "come", "look", "looks", "really", "very", "again", "new"]
+        if words.contains(where: { $0.unicodeScalars.allSatisfy { (0x3400...0x9fff).contains($0.value) } }) {
+            return !words.filter { !"把这那个這個它变變成真的画畫一下请請帮幫我好看点點活起来來让讓里裡，。！？ ".contains($0) }.isEmpty
+        }
+        return words.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "’" }.contains { !filler.contains(String($0)) }
     }
     /// The colours that are named, and whether all of it is meant.
     static func namedInks(_ words: String) -> (inks: Set<HandInk>, all: Bool) {
@@ -198,29 +253,54 @@ extension BoardPage {
     /// Something was made of these lines.
     nonisolated mutating func lift(_ lines: Set<UUID>) { let left = (ink ?? []).filter { !lines.contains($0.root) }; if left.count != ink?.count ?? 0 { ink = left.isEmpty ? nil : left } }
     /// What a ring goes around: the things that lie in it for the most part, from the back to the front. When it only goes around a part of something, that one thing.
-    func ringed(_ ring: [CGPoint]) -> (whole: [LayerID], part: LayerID?) {
-        let box = HandLine(ink: .blue, points: ring).box, all = layers.filter { !$0.isHidden }, items = items
+    /// A thing is meant as a whole when about 70 % of what is seen of it lies in the ring, or not farther beside it than `reach`, a share of the page's width.
+    func ringed(_ ring: [CGPoint], reach: Double = HandShape.reach / 1040) -> (whole: [LayerID], part: LayerID?) {
+        let box = HandLine(ink: .blue, points: ring).box, all = layers.filter { !$0.isHidden && $0.id.ink == nil && $0.id.photo.map { p in photos.first { $0.id == p }?.isPage != true } != false }, items = items
         var whole: [LayerID] = []
         for l in all {
             guard l.box.intersects(box) || box.contains(l.box) else { continue }
-            // By its lines, not by its box: a rainbow around a house is not in the ring around the house.
-            let points = l.id.photo != nil ? Self.grid(l.box) : l.lines.flatMap { Self.grid(Self.room(items[$0])) }
-            let share = Double(points.count { HandShape.holds(ring, $0) }) / Double(max(1, points.count))
-            if share > 0.55 { whole.append(l.id) }
+            // By its shape, not by its box: a rainbow around a house is not in the ring around the house, and the empty corners beside a banana are no part of it.
+            let step = max(0.004, max(l.box.width, l.box.height) / 16), points = l.id.photo != nil ? Self.grid(l.box) : l.lines.flatMap { Self.seen(items[$0], step: step) }, all = Double(max(1, points.count))
+            let inside = Double(points.count { HandShape.holds(ring, $0) }) / all
+            // What only lies close beside the ring is not meant.
+            if inside > 0.55 || inside > 0.35 && Double(points.count { HandShape.holds(ring, $0, within: reach) }) / all >= 0.7 { whole.append(l.id) }
         }
         let c = CGPoint(x: box.midX, y: box.midY)
         return (whole, whole.isEmpty ? layer(at: c) ?? HandShape.dense(ring, step: 0.05).lazy.compactMap { p in layer(at: CGPoint(x: c.x + (p.x - c.x) * 0.5, y: c.y + (p.y - c.y) * 0.5)) }.first : nil)
     }
-    private static func grid(_ r: CGRect) -> [CGPoint] { (0..<4).flatMap { i in (0..<4).map { j in CGPoint(x: r.minX + r.width * (0.125 + 0.25 * Double(i)), y: r.minY + r.height * (0.125 + 0.25 * Double(j))) } } }
+    /// Points all over what is seen of a line: over the inside of a shape, else along it.
+    static func seen(_ i: PadItem, step: Double) -> [CGPoint] {
+        let way: [CGPoint], r = room(i)
+        switch i.shape {
+        case .line(let p, _, let closed, let smooth): way = smooth && p.count > 2 ? Brush.curve(p, closed: closed) : p
+        case .box(_, true): way = (0..<24).map { let a = Double($0) / 12 * .pi; return CGPoint(x: r.midX + r.width / 2 * cos(a), y: r.midY + r.height / 2 * sin(a)) }
+        case .box, .many, .text: return grid(r)
+        }
+        guard i.isArea else { return HandShape.dense(way, step: step) }
+        var out: [CGPoint] = []
+        for x in stride(from: r.minX + step / 2, to: r.maxX, by: step) { for y in stride(from: r.minY + step / 2, to: r.maxY, by: step) { let p = CGPoint(x: x, y: y); if HandShape.holds(way, p) { out.append(p) } } }
+        return out.isEmpty ? HandShape.dense(way, step: step) : out
+    }
+    static func grid(_ r: CGRect) -> [CGPoint] { (0..<4).flatMap { i in (0..<4).map { j in CGPoint(x: r.minX + r.width * (0.125 + 0.25 * Double(i)), y: r.minY + r.height * (0.125 + 0.25 * Double(j))) } } }
     /// What the eraser went over: the things in front that it touched for a good part of its way, or went round. The meadow below them only when there was nothing else.
-    func rubbed(_ ways: [[CGPoint]]) -> [LayerID] {
+    func rubbed(_ ways: [[CGPoint]], reach: Double = HandShape.reach / 1040) -> [LayerID] {
         var hits: [LayerID: Int] = [:], count = 0
         for way in ways {
-            if way.count > 8, let a = way.first, let b = way.last, hypot(a.x - b.x, a.y - b.y) < 0.06, HandShape.shape(way).fill > 0.35 { for id in ringed(way).whole { hits[id, default: 0] += 1000 } }
-            for p in HandShape.dense(way, step: 0.01) { count += 1; if let id = layer(at: p) { hits[id, default: 0] += 1 } }
+            if way.count > 8, let a = way.first, let b = way.last, hypot(a.x - b.x, a.y - b.y) < 0.06, HandShape.shape(way).fill > 0.35 { for id in ringed(way, reach: reach).whole { hits[id, default: 0] += 1000 } }
+            for p in HandShape.dense(way, step: 0.01) { count += 1; if let id = close(to: p, reach) { hits[id, default: 0] += 1 } }
         }
-        let large = Set(layers.filter { $0.box.width > 0.85 }.map(\.id)), touched = hits.filter { $0.value >= max(1, min(6, count / 8)) }.map(\.key), small = touched.filter { !large.contains($0) }
+        let large = backdrop, touched = hits.filter { $0.value >= max(1, min(6, count / 8)) }.map(\.key), small = touched.filter { !large.contains($0) }
         return small.isEmpty ? touched : small
+    }
+    /// The meadow, the sky: what goes over the whole page.
+    private var backdrop: Set<LayerID> { Set(layers.filter { $0.box.width > 0.85 }.map(\.id)) }
+    func isBackdrop(_ id: LayerID) -> Bool { backdrop.contains(id) }
+    /// What lies there; else what lies close beside it, as the eraser is larger than its middle.
+    private func close(to p: CGPoint, _ reach: Double) -> LayerID? {
+        let here = layer(at: p), large = backdrop
+        if let here, !large.contains(here) { return here }
+        for far in [reach / 2, reach] { for k in 0..<8 { let a = Double(k) / 4 * .pi; if let id = layer(at: CGPoint(x: p.x + far * cos(a), y: p.y + far * sin(a))), !large.contains(id) { return id } } }
+        return here
     }
     /// Rubs over the lines drawn by hand. True when something went.
     @discardableResult nonisolated mutating func rub(from a: CGPoint, to b: CGPoint, half: CGSize) -> Bool {

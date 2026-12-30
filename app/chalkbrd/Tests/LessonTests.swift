@@ -47,12 +47,13 @@ private func arrow(_ y: Int, _ from: Int = 100, _ to: Int = 400) -> PadItem { Pa
                 d.values.forEach(check)
             } else if let a = v as? [Any] { a.forEach(check) }
         }
-        for style in DrawingStyle.allCases {
-            let form = BoardPrompt.schema(style)
+        for style in DrawingStyle.allCases { for storyboard in [false, true] {
+            let form = BoardPrompt.schema(style, storyboard: storyboard)
             check(try JSONSerialization.jsonObject(with: Data(form.utf8)))
             // What to do comes first, and the name and the sentence of a step before its strokes: it is drawn while it is written.
             #expect(form.contains(#""required":["act","to","marks","title","topic"]"#) && form.contains(#""title","name","say","draw"]"#))
-        }
+            #expect(form.contains(#""tile""#) == storyboard)
+        } }
     }
 
     /// The AI guesses how wide words are.

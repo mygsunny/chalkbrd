@@ -74,7 +74,7 @@ private func holds(_ o: [CGPoint], _ p: CGPoint) -> Bool { Path { $0.addLines(o)
         #expect(try #require(many(["k": "rows", "p": [100, 100, 300, 300], "n": [3, 3], "f": "box", "c": "ink"])).isShade(quiet: true, colour: false) == false)
         // Leaning lines are dark on the page as well, also between them.
         let l = answer([["name": "patch", "draw": [["k": "hatch", "p": [200, 200, 800, 500], "gap": 30, "f": "/", "c": "ink"]]]])
-        let image = try #require(Export.picture(l.page(), .detailed, width: 600, scale: 1)?.cgImage(forProposedRect: nil, context: nil, hints: nil)), rep = NSBitmapImageRep(cgImage: image)
+        let image = try #require(Export.picture(l.page(), .finePen, width: 600, scale: 1)?.cgImage(forProposedRect: nil, context: nil, hints: nil)), rep = NSBitmapImageRep(cgImage: image)
         let row = (0..<40).compactMap { rep.colorAt(x: image.width * 45 / 100 + $0, y: image.height / 2)?.usingColorSpace(.sRGB)?.brightnessComponent }
         #expect(row.count == 40 && row.max()! - row.min()! < 0.06 && row.max()! < 0.9)
     }

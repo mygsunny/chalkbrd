@@ -75,6 +75,8 @@ public enum GenerationEvent: Sendable, Equatable {
     case textReset
     /// The complete answer. Always equal to the deltas joined since the last `textReset`.
     case finalText(String)
+    /// A painted picture, as PNG. Only from a provider that paints.
+    case picture(Data)
     case usage(TokenUsage)
     case modelRerouted(from: String, to: String, reason: String?)
     case waiting(WaitReason)

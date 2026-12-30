@@ -34,6 +34,17 @@ nonisolated enum Words {
         if let m = t.wholeMatch(of: /(?:去|到|回到|打开|翻到)?第(\d{1,3}|[一二三四五六七八九十])页/) { return number(String(m.1)).map { .page($0) } }
         return nil
     }
+    /// How a picture is to be drawn, when that is said: painted as anime, in its own style (the inner nil), or nothing.
+    static func look(_ text: String) -> PaintedLook?? {
+        let t = text.lowercased()
+        if t.contains("anime") || t.contains("动漫") || t.contains("动画风") { return .some(["classic", "tv", "series", "retro", "bold"].contains { t.contains($0) } ? .series : ["bright", "crisp", "明亮"].contains { t.contains($0) } ? .film : .soft) }
+        if t.contains(/\b(?:same|its own|this|copy the) (?:art ?)?style\b/) || t.contains(/同样的?风格|这种风格/) { return .some(nil) }
+        return nil
+    }
+    /// Said of a photo on the page: its characters are to move, or to be drawn on in its style.
+    static func wantsLife(_ text: String) -> Bool {
+        text.contains(/\b(?:animate|to life|come alive|art ?style|(?:same|this|its|the) style|new scenes?|make (?:them|it|everyone|everybody|all of them)(?: all)? (?:move|walk|talk|dance|sit|eat|play))\b/.ignoresCase()) || text.contains(/动起来|活起来|动画|同样的?风格|这种风格|新的?场景/)
+    }
     private static func number(_ t: String) -> Int? {
         Int(t) ?? ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].firstIndex(of: t).map { $0 + 1 } ?? Array("一二三四五六七八九十").firstIndex(of: Character(t)).map { $0 + 1 }
     }

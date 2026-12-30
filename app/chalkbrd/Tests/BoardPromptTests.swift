@@ -4,16 +4,17 @@ import Testing
 
 struct BoardPromptTests {
     typealias K = BoardKit
+    nonisolated static let all = DrawingStyle.allCases.flatMap { s in [false, true].map { (s, $0) } }
 
-    private func schema(_ style: DrawingStyle) throws -> [String: Any] { try #require(try JSONSerialization.jsonObject(with: Data(BoardPrompt.schema(style).utf8)) as? [String: Any]) }
+    private func schema(_ style: DrawingStyle, _ story: Bool) throws -> [String: Any] { try #require(try JSONSerialization.jsonObject(with: Data(BoardPrompt.schema(style, storyboard: story).utf8)) as? [String: Any]) }
     private func mark(_ s: [String: Any]) throws -> [String: Any] { try #require(((s["properties"] as? [String: Any])?["marks"] as? [String: Any])?["items"] as? [String: Any]) }
     private func strokes(_ s: [String: Any]) throws -> [String: [String: Any]] {
         let draw = try #require((try mark(s)["properties"] as? [String: Any])?["draw"] as? [String: Any]), any = try #require((draw["items"] as? [String: Any])?["anyOf"] as? [[String: Any]])
         return Dictionary(uniqueKeysWithValues: any.compactMap { o in let p = o["properties"] as! [String: Any]; return (((p["k"] as! [String: Any])["enum"] as! [String])[0], p) })
     }
 
-    @Test(arguments: DrawingStyle.allCases) func theFormIsStrictJSON(_ style: DrawingStyle) throws {
-        let s = try schema(style)
+    @Test(arguments: all) func theFormIsStrictJSON(_ style: DrawingStyle, _ story: Bool) throws {
+        let s = try schema(style, story)
         // Every object names all of its fields and allows no others, as the service wants it.
         func check(_ v: Any) {
             if let list = v as? [Any] { list.forEach(check) }
@@ -27,10 +28,11 @@ struct BoardPromptTests {
         }
         check(s)
         let fields = try #require(mark(s)["required"] as? [String])
+        #expect(fields.contains("tile") == story && fields.contains("at") == story)
         #expect(fields.last == "draw")
     }
-    @Test(arguments: DrawingStyle.allCases) func textAndFormAgree(_ style: DrawingStyle) throws {
-        let text = BoardPrompt.instructions(style), strokes = try strokes(schema(style))
+    @Test(arguments: all) func textAndFormAgree(_ style: DrawingStyle, _ story: Bool) throws {
+        let text = BoardPrompt.instructions(style, storyboard: story), strokes = try strokes(schema(style, story))
         let told = Set(text.matches(of: /"k":"([a-z]+)"/).map { String($0.1) })
         #expect(told == Set(strokes.keys))
         for (k, fields) in strokes {
@@ -46,7 +48,7 @@ struct BoardPromptTests {
     }
     /// All that the form allows is understood when it comes back.
     @Test func whatTheFormAllowsIsDrawn() throws {
-        let strokes = try strokes(schema(.detailed)), body = K.box(100, 100, 800, 600)
+        let strokes = try strokes(schema(.finePen, false)), body = K.box(100, 100, 800, 600)
         func choices(_ k: String, _ f: String) -> [String] { (strokes[k]?[f] as? [String: Any])?["enum"] as? [String] ?? [] }
         for f in choices("l", "f") { #expect(PadItem.all(["k": "l", "p": [100, 100, 300, 200, 200, 400], "f": f, "c": "ink"]).first?.isArea == f.hasPrefix("c")) }
         for c in choices("b", "c") { #expect(PadItem.all(["k": "b", "p": [100, 100, 300, 200], "f": "rect", "c": c]).first?.ink == c) }
@@ -55,12 +57,17 @@ struct BoardPromptTests {
         for f in choices("scatter", "f") { #expect(PadItem.all(["k": "scatter", "p": [100, 100, 800, 600], "n": 20, "size": 20, "f": f, "c": "ink"]).count == 1) }
         for kind in choices("chart", "kind") { #expect(PadItem.all(["k": "chart", "kind": kind, "box": [100, 100, 700, 500], "names": ["a", "b"], "unit": "$", "series": [["name": "", "values": [1, 2], "color": "blue"]]]).first?.chart != nil) }
     }
-    @Test(arguments: DrawingStyle.allCases) func theTextStaysShort(_ style: DrawingStyle) {
-        let text = BoardPrompt.instructions(style)
-        #expect(text.count < 12_650, "\(style) \(text.count)")
-        #expect(text.components(separatedBy: "- STYLE:").count == 2)
+    @Test(arguments: all) func theTextStaysShort(_ style: DrawingStyle, _ story: Bool) {
+        let text = BoardPrompt.instructions(style, storyboard: story)
+        #expect(text.count < (story ? 15_150 : 13_150) + (style.isArt ? 6_000 : 0), "\(style) \(text.count)")
+        #expect(text.components(separatedBy: style.isArt ? "- THE ART." : "- STYLE:").count == 2)
         #expect(text.contains(BoardPrompt.notOrders))
+        #expect(text.contains("THIS IS A STORYBOARD") == story)
         #expect(!text.contains("Optional(") && !text.contains("\\("))
+    }
+    @Test func theNumbersOfATileInTheTextAreTheRealOnes() {
+        let b = Tile.box(1, 1), text = BoardPrompt.instructions(.finePen, storyboard: true)
+        #expect(text.contains("about \(Int(b.width * 1000)) wide and \(Int(b.height * 1000)) high"))
     }
 
     // MARK: What it is told

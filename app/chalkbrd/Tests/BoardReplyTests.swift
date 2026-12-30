@@ -72,6 +72,12 @@ struct BoardReplyTests {
         #expect(out.board.pages[0] == castle)
         #expect(out.reply.steps == 0)
     }
+    @Test func aSceneThatWasDroppedLeavesItsTileFree() {
+        var page = BoardPage()
+        page.tiles = []
+        let json = half(K.answer(K.mark(page: 1, tile: 1, at: [1, 1, 1, 1], name: "b", K.b(60, 100, 200, 200), K.b(1, 300, 7, 400))), before: K.b(1, 300, 7, 400))
+        #expect(broken(json, K.board(page)).board.pages[0].tiles == [])
+    }
     @Test func aPageThatWasBegunForADroppedStepGoesToo() {
         let json = half(K.answer(K.mark(page: 2, title: "New", name: "b", K.b(60, 100, 200, 200), K.b(1, 300, 7, 400))), before: K.b(1, 300, 7, 400))
         #expect(broken(json, K.board(castle)).board.pages.count == 1)
@@ -79,10 +85,6 @@ struct BoardReplyTests {
 
     // MARK: Pages
 
-    @Test func nightIsThePaperOfTheWholePage() {
-        let page = K.feed(K.answer(K.mark(page: 1, #"{"k":"paper","to":"night"}"#, K.b(400, 100, 450, 150, "strong ink"))), to: Board()).board.pages[0]
-        #expect(page.paper == .night && page.items.last?.inkedOn == .night)
-    }
     @Test func anEmptyPageIsUsedFirst() {
         let out = K.feed(K.answer(K.mark(page: 1, title: "Sea", K.b(1, 300, 900, 400)), K.mark(page: 0, title: "", K.b(1, 100, 50, 200))), to: Board())
         #expect(out.board.pages.count == 1 && out.board.pages[0].title == "Sea" && out.board.pages[0].steps.count == 2)

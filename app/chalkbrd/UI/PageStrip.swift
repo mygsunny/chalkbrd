@@ -46,10 +46,19 @@ struct PageStrip: View {
             }.scrollIndicators(.never)
                 .onAppear { reader.scrollTo(center.pageID, anchor: .center) }.onChange(of: center.pageID) { withAnimation { reader.scrollTo(center.pageID, anchor: .center) } }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { titleSwitch }
         .frame(width: Self.width).background(.regularMaterial).overlay(alignment: .trailing) { Rectangle().fill(.black.opacity(0.35)).frame(width: 1) }
         .environment(\.colorScheme, .dark).shadow(color: .black.opacity(0.3), radius: 12)
         .onHover { rest($0, $0 ? 0 : 0.45) }
         .accessibilityElement(children: .contain).accessibilityLabel("Pages")
+    }
+    /// Whether the page that is open shows its title. It stays in its place below the pages, however many there are.
+    private var titleSwitch: some View {
+        let isOn = studio.preferences.value.showsTitles
+        return Toggle(isOn: Binding { isOn } set: { studio.preferences.value.showsTitles = $0 }) { Text("Title on the page").font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading) }
+            .toggleStyle(.switch).controlSize(.mini).padding(.horizontal, 18).frame(width: Self.width, height: 40)
+            .background(.ultraThickMaterial).overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.12)).frame(height: 1) }
+            .help(isOn ? "Hide the title of the open page" : "Show the title of the open page").accessibilityIdentifier("page.title")
     }
     private func shift(_ i: Int, _ id: UUID) -> CGFloat {
         guard let d = dragged, let from = center.board.index(d.id) else { return 0 }
@@ -58,13 +67,14 @@ struct PageStrip: View {
         return from < i && i <= to ? -Self.pitch : to <= i && i < from ? Self.pitch : 0
     }
     private func row(_ i: Int, _ page: BoardPage) -> some View {
-        let isNow = page.id == center.pageID
+        let isNow = page.id == center.pageID, isFresh = i == 0 && center.board.pages.contains { $0.isDemo == true }
         return VStack(spacing: 4) {
             Group { if made >= 0, let image = studio.thumbs.old(page.id) { Image(nsImage: image).resizable() } else { Rectangle().fill((center.board.style.paper ?? page.paper).sheet) } }
-                .frame(width: Thumbs.width, height: Thumbs.width * Pad.height).clipShape(.rect(cornerRadius: 6))
+                .frame(width: Thumbs.width, height: Thumbs.width * Pad.height)
+                .clipShape(.rect(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(isNow ? Color.accentColor : .white.opacity(0.15), lineWidth: isNow ? 3 : 1) }
                 .overlay(alignment: .topTrailing) { if center.unseen.contains(page.id) { Circle().fill(.blue).frame(width: 11, height: 11).padding(6).accessibilityLabel("New on this page") } }
-            Text(page.title.isEmpty ? "\(i + 1)" : "\(i + 1)  \(page.title)").font(.system(size: 11, weight: isNow ? .semibold : .regular)).lineLimit(1).frame(width: Thumbs.width, height: 14)
+            Text(page.isDemo == true ? "Demo: \(page.title)" : isFresh ? "How it works" : page.title.isEmpty ? "\(i + 1)" : "\(i + 1)  \(page.title)").font(.system(size: 11, weight: isNow ? .semibold : .regular)).lineLimit(1).frame(width: Thumbs.width, height: 14)
         }
         .contentShape(.rect)
         .onTapGesture { center.stopReading(); center.turn(to: page.id) }

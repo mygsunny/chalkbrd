@@ -111,6 +111,19 @@ struct FakeHand {
         hand.run(FakeHand.sheet(items))
         #expect(hand.drawn.map(\.line) == [0, 1] && hand.changed == [2, 3])
     }
+    /// What is deleted is wiped off with the eraser: no stick of chalk comes for it, not the black one either.
+    @Test func theEraserWipesAndNoChalkComes() {
+        var wipe = PadItem(paper: .light); (wipe.paper, wipe.erases) = (nil, [0])
+        #expect(EraserWipes.wipes(wipe) && !EraserWipes.wipes(PadItem(paper: .night)) && !EraserWipes.wipes(line(0.1, .red)))
+        var hand = PenSchedule(), sticks: [Set<String>] = []
+        hand.takes(2, passed: 1)
+        let sheet = FakeHand.sheet([line(0.1, .red), wipe])
+        guard case .begin(1) = hand.next(sheet, PenSchedule.Moment(now: .now, isNow: { _ in false }, voiceLeft: { nil }), sticks: { sticks.append($0) }) else { Issue.record("it does not wipe"); return }
+        #expect(sticks.allSatisfy(\.isEmpty) && hand.leads[1] == 0)
+        // To and fro, all the way down the thing, and gone at the end.
+        let box = CGRect(x: 100, y: 50, width: 80, height: 180), way = stride(from: 0.0, through: 1, by: 0.02).map { EraserWipes.at($0, in: box).at }
+        #expect(way.allSatisfy { box.insetBy(dx: -0.01, dy: -0.01).contains($0) } && way.last!.y == box.maxY && way.map(\.x).max()! > 178 && EraserWipes.seen(0) == 0 && EraserWipes.seen(0.5) == 1 && EraserWipes.seen(1) == 0)
+    }
     /// Whatever a line is told to wait for, even itself or one that never comes, the hand goes on.
     @Test func nothingMakesItWaitForEver() {
         let items = (0..<4).map { line(Double($0) / 10, [.red, .blue][$0 % 2]) }

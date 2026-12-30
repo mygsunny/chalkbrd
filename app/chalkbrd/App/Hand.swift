@@ -20,15 +20,24 @@ import Observation
     @ObservationIgnored weak var cover: HandOverlay.Cover?
     /// The chalk flew into the hand by itself, and nothing was drawn with it yet: whoever only talks is not held to it.
     @ObservationIgnored private var isGiven = false
-    /// There is no bare pointer: the blue chalk flies to it at once, or what was in the hand before the tray was away for a moment.
-    func pickUp() { let was = tool; tray.take(was ?? .chalk(.blue), slowly: true); isGiven = was == nil }
+    /// The chalk that was in the hand last, which comes again the next time. After the eraser it is the blue one.
+    @ObservationIgnored var lastInk: () -> HandInk = { .blue }
+    @ObservationIgnored var keepInk: (HandInk) -> Void = { _ in }
+    /// There is no bare pointer: a chalk flies to it at once, or what was in the hand before the tray was away for a moment.
+    func pickUp() {
+        let was = tool, now = was ?? .chalk(lastInk())
+        tray.take(now, slowly: true)
+        // The keys were pressed again before the chalk was home: the tray holds it still and tells of nothing.
+        if tool != now { tool = now }
+        isGiven = was == nil
+    }
     @ObservationIgnored unowned let center: BoardCenter
     @ObservationIgnored var mode: () -> HandMode = { .reference }
     /// Where the three ways to go on are in the window, for a click with the keys held.
     @ObservationIgnored var modes: [HandMode: CGRect] = [:]
     /// Where the bar with its buttons is, while it is seen: clicks there are for it.
     @ObservationIgnored var bar = CGRect.zero
-    @ObservationIgnored var showsBar = false
+    var showsBar = false
     @ObservationIgnored var choose: (HandMode) -> Void = { _ in }
     /// Where the page is in the window, from its top left corner.
     @ObservationIgnored var frame = CGRect.zero
@@ -70,7 +79,10 @@ import Observation
         (isOn, isHidden, tool, line, rings, ways, rubs, path, pressed, isPressing, at) = (true, false, nil, nil, [], [], [], [], [], false, nil)
         if page != center.pageID { before = [] } else { before = Array((before + fresh).suffix(200)) }
         (page, fresh) = (center.pageID, [])
+        sheets = [:]
     }
+    /// What is drawn from one press of the keys to its end lies on a layer of its own, and each colour on another: colours tell one thing from another.
+    @ObservationIgnored private var sheets: [HandInk: UUID] = [:]
     /// The keys are let go: what there is by now belongs to what was said.
     func lift() {
         guard isOn else { return }
@@ -82,6 +94,7 @@ import Observation
     func end() {
         guard isOn else { return }
         release()
+        switch tool { case .chalk(let ink): keepInk(ink); case .eraser: keepInk(.blue); case nil: break }
         (isOn, isHidden, line, path) = (false, false, nil, [])
         // The ring stays until the words are there.
         if closings.isEmpty { (rings, ways, rubs) = ([], [], []) }
@@ -104,10 +117,10 @@ import Observation
         }
         guard isOn, !isPressing else { return earlier(words, chalk) }
         if words.isEmpty {
-            // Nothing was said: a drawing speaks for itself, a ring alone waits for its words.
+            // Nothing was said: a drawing speaks for itself, and what is circled with the eraser goes.
             guard var spot = gathered(marksOnly: true) else { return nil }
-            (spot.rings, spot.ways, spot.rubs) = ([], [], [])
             spot.lines.removeAll { !fresh.contains($0.root) }
+            (rings, path) = ([], [])
             moved()
             return spoken(spot)
         }
@@ -118,21 +131,27 @@ import Observation
     }
     /// The eraser that only corrected a line is no word about anything: it counts when something is to go.
     private func meant(_ spot: Spot?, _ words: String, _ chalk: HandInk?) -> Spot? {
-        guard HandShape.asksAway(words) else { var plain = spot; plain?.rubs = []; return plain?.isEmpty == false ? plain : nil }
+        guard HandShape.asksAway(words) else {
+            var plain = spot
+            plain?.rubs = []
+            // A dot that was made by chance is no drawing to be followed: it only says where, whichever chalk it was.
+            if let lines = plain?.lines, !lines.isEmpty, lines.allSatisfy({ HandShape.length($0.points) < 0.03 }) { plain?.mode = .generate }
+            return plain?.isEmpty == false ? plain : nil
+        }
         // Also when nothing was drawn or circled with it: "delete the tree" means no tree while a chalk is in the hand.
         var out = spot ?? Spot(mode: mode(), page: page)
         out.chalk = chalk
         return out.isEmpty && chalk == nil ? nil : out
     }
     private var chalk: HandInk? { if case .chalk(let ink) = tool, !isGiven || !fresh.isEmpty { ink } else { nil } }
-    /// What becomes of a drawing to which nothing was said.
+    /// What becomes of a drawing to which nothing was said, and of what the eraser went round.
     private func spoken(_ spot: Spot?) -> Spot? {
         guard var spot else { return nil }
         // A dot or a dash is no drawing yet.
         spot.lines.removeAll { mode() == .asIs && $0.ink != .rainbow }
-        guard spot.lines.contains(where: { $0.points.count > 2 || HandShape.length($0.points) > 0.05 }) else { return nil }
-        (spot.rings, spot.ways, spot.rubs) = ([], [], [])
-        return spot
+        if !spot.lines.contains(where: { $0.points.count > 2 || HandShape.length($0.points) > 0.05 }) { spot.lines = [] }
+        (spot.ways, spot.rubs) = ([], [])
+        return spot.isEmpty ? nil : spot
     }
     /// Said a moment later, of what was drawn before: "it jumps".
     /// With the pointer everything said is a request like any other, "add a sun": unless the words name the drawing itself.
@@ -142,7 +161,10 @@ import Observation
         guard clock() - drewAt < 20 && (chalk != nil || HandShape.asksAway(words)) ? HandShape.meansDrawing(words) : HandShape.namesDrawing(words) else { return nil }
         // "Delete it": what was drawn last, in the colour of that chalk.
         let meant = HandShape.asksAway(words) ? left.filter { $0.ink == left.last?.ink } : left
-        return meant.isEmpty ? nil : Spot(lines: meant, mode: mode(), page: page)
+        guard !meant.isEmpty else { return nil }
+        var spot = Spot(lines: meant, mode: mode(), page: page)
+        spot.isEarlier = true
+        return spot
     }
     /// The words are over: what still waited for them does so no longer.
     func forget(_ id: UUID?) { if let id, let i = closings.firstIndex(where: { $0.id == id }) { closings.remove(at: i) }; if closings.isEmpty, !isOn { (rings, ways, rubs) = ([], [], []) } }
@@ -150,18 +172,24 @@ import Observation
     /// Something was pointed at or drawn since the last words.
     var hasMarks: Bool { follow(); return isOn && !isPressing && (!closings.isEmpty || !rings.isEmpty || !ways.isEmpty || !rubs.isEmpty || hasFresh) }
     /// Drawn a while ago, the hand rests, and nothing was said to it.
-    var isSilent: Bool { follow(); return isOn && !isPressing && (!closings.isEmpty || hasFresh) && clock() - (touchedAt ?? 0) > 4 }
+    var isSilent: Bool { follow(); return isOn && !isPressing && (!closings.isEmpty || hasFresh || !rings.isEmpty || clock() - wentAt > 4 && HandShape.openRing(path) != nil) && clock() - (touchedAt ?? 0) > 4 }
     /// In the middle of a line, or between two of them: words that come now belong to it.
     var isDrawing: Bool { isOn && (isPressing || clock() - drewAt < 1) }
 
     private func gathered(marksOnly: Bool = false) -> Spot? {
         let ink = center.board[page ?? center.pageID]?.ink ?? []
+        // Most of the way round something is a ring as well, also when its ends do not meet.
+        if tool == .eraser, rings.isEmpty, rubs.isEmpty, let open = HandShape.openRing(path) { path = []; circle(open.map(onPage)) }
         // What was drawn now, and what was drawn earlier and is circled now.
-        var spot = Spot(rings: rings, ways: ways, lines: ink.filter { l in fresh.contains(l.root) || rings.contains { r in l.points.count { HandShape.holds(r, $0) } * 2 > l.points.count } }, rubs: rubs, mode: mode(), page: page)
+        var spot = Spot(rings: rings, ways: ways, lines: ink.filter { l in fresh.contains(l.root) || rings.contains { r in l.points.count { HandShape.holds(r, $0, within: reach) } * 2 > l.points.count } }, rubs: rubs, mode: mode(), page: page)
+        spot.reach = reach
         // The rainbow in the hand, and nothing drawn with it: what is asked for goes where the pointer is.
         if !marksOnly, tool == .chalk(.rainbow), !spot.lines.contains(where: { $0.ink == .rainbow }), rings.isEmpty, let at { spot.lines.append(HandLine(ink: .rainbow, points: [at, CGPoint(x: at.x + 0.002, y: at.y)])) }
         return spot.isEmpty ? nil : spot
     }
+    /// When the eraser moved last without being pressed.
+    @ObservationIgnored private var wentAt = 0.0
+    private var reach: Double { HandShape.reach / max(1, frame.width) }
     private func touch() { if !hasMarks { onFirst() }; touchedAt = clock() }
 
     // MARK: The pointer, in the window from its top left corner
@@ -177,6 +205,7 @@ import Observation
         guard tool == .eraser, !isPressing else { path = []; return }
         if let last = path.last, hypot(p.x - last.x, p.y - last.y) < 1.5 { return }
         path.append(p)
+        wentAt = clock()
         if path.count > 1200 { path.removeFirst(path.count - 1200) }
         guard let ring = HandShape.ring(path) else { return }
         path = [p]
@@ -225,19 +254,21 @@ import Observation
             guard new.points.contains(where: isThere) else { break }
             new.points = HandShape.simple(new.points, within: 0.0009).map { CGPoint(x: min(1, max(0, $0.x)), y: min(Pad.height, max(0, $0.y))) }
             new.ink = ink
+            new.sheet = sheets[ink, default: UUID()]
+            sheets[ink] = new.sheet
             fresh.append(new.id)
             center.draw(new)
             drewAt = clock()
         case .eraser:
             center.endRubbing()
             // Pressed as well a ring is a ring.
-            if HandShape.isRing(pressed) { circle(pressed.map(onPage)) } else { rubs.append(HandShape.simple(pressed.map(onPage), within: 0.003)) }
+            if let ring = HandShape.isRing(pressed) ? pressed : HandShape.openRing(pressed) { circle(ring.map(onPage)) } else { rubs.append(HandShape.simple(pressed.map(onPage), within: 0.003)) }
         case nil: break
         }
         pressed = []
     }
     private func rub(_ a: CGPoint, _ b: CGPoint) {
-        let long = Tray.length(tray.shown) / max(1, frame.width), half = CGSize(width: long / 2, height: max(0.012, long * Tray.eraserShape / 2)), from = onPage(a), to = onPage(b)
+        let long = Tray.length(tray.shown) / max(1, frame.width), half = CGSize(width: long / 2 + reach, height: max(0.012, long * Tray.eraserShape / 2) + reach), from = onPage(a), to = onPage(b)
         center.rub(from: from, to: to, half: half)
     }
     #if DEBUG

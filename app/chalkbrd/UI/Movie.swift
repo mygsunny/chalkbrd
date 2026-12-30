@@ -118,11 +118,12 @@ struct Reel {
     static func layers(_ page: BoardPage, _ style: DrawingStyle, _ size: CGSize) -> (under: CGImage?, over: CGImage?) {
         let k = size.width / Pad.wide, paper = style.paper ?? page.paper
         func picture(_ v: some View) -> CGImage? { let r = ImageRenderer(content: v.frame(width: size.width, height: size.height, alignment: .topLeading).clipped().environment(\.colorScheme, .light)); r.scale = 1; return r.cgImage }
-        return (picture(PaperView(paper: paper, style: style, k: k)),
+        return (picture(ZStack(alignment: .topLeading) { PaperView(paper: paper, style: style, k: k); if let tiles = page.tiles { TileGrounds(tiles: tiles, paper: paper, k: k) } }),
                 picture(ZStack(alignment: .topLeading) {
-                    Grain(texture: style.texture, paper: paper, k: k, spares: page.photos.map { CGRect(x: $0.box.minX * size.width, y: $0.box.minY * size.width, width: $0.box.width * size.width, height: $0.box.height * size.width) })
-                    if let ink = page.ink { InkLines(lines: ink, paper: paper, width: size.width) }
-                    PageTitle(text: page.title, paper: paper, k: k, isStill: true)
+                    if page.isStoryboard { TileFrames(page: page, paper: paper, style: style, k: k) }
+                    ArtFinish(style: style, k: k)
+                    if page.ink != nil { InkLines(lines: (page.beforeFilm ?? page).inkOnTop, paper: style.ground(paper), width: size.width) }
+                    PageTitle(text: page.painted == nil ? page.title : "", paper: paper, k: k, art: style.art, isStill: true)
                 }))
     }
 
@@ -151,7 +152,7 @@ struct Reel {
         var frame = 0, before = 0.0, last: CGImage?
         for (n, reel) in reels.enumerated() {
             let scene = try await stage(reel, style, size, isLive: isLive, photo: photo), veil = last.map { scene.lay($0, at: 2000) }
-            let count = Int((reel.lasts * Double(fps)).rounded()), lines = scene["line"], rate = style.rate
+            let count = Int((reel.lasts * Double(fps)).rounded()), lines = scene["line"], rate = style.moving.rate
             let said: [(Subtitle, SKSpriteNode)] = !order.hasSubtitles ? [] : Subtitle.all(reel).compactMap { s in
                 s.picture(size).map { image in
                     let node = scene.lay(image, at: 1500)
@@ -163,7 +164,7 @@ struct Reel {
                 try Task.checkCancellation()
                 while !picture.isReadyForMoreMediaData { try talk.feed(sound, upTo: .infinity); try await Task.sleep(for: .milliseconds(3)); if writer.status == .failed { throw writer.error ?? Failure() } }
                 let t = Double(i) / Double(fps)
-                for (k, l) in lines.enumerated() { let p = MovieCard.seen(k, at: t, rate: rate); l.alpha = p; l.position.y = size.height * (0.5 - MovieCard.below(p)) }
+                for (k, l) in lines.enumerated() { let p = MovieCard.seen(k, at: t, rate: rate); l.alpha = style.moving.isSharp ? p.rounded() : p; l.position.y = size.height * (0.5 - MovieCard.below(style.moving.isSharp ? p.rounded() : p)) }
                 for (s, node) in said { node.isHidden = !(s.from..<s.to).contains(t) }
                 veil?.alpha = max(0, 1 - Choreography.ease(t / fade))
                 guard let buffer = camera.shoot(scene, at: t), feed.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps)) else { throw writer.error ?? Failure() }
@@ -235,7 +236,7 @@ struct Reel {
         for i in 0..<count {
             try Task.checkCancellation()
             guard let buffer = camera.shoot(scene, at: from + Double(i) * each), let image = camera.picture(buffer) else { throw Failure() }
-            // A picture that is the same as the one before is that one for longer: crayon stands still between two moves.
+            // A picture that is the same as the one before is that one for longer: clay stands still between two moves.
             let bytes = image.dataProvider?.data as Data?
             if bytes != nil, bytes == before { shots[shots.count - 1].lasts += each } else { shots.append((image, each)); before = bytes }
             if i % 5 == 0 { done(Double(i) / Double(count) * 0.7); await Task.yield() }

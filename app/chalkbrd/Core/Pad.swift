@@ -29,6 +29,8 @@ nonisolated struct PadItem: Codable, Equatable {
     var isQuiet = false
     /// Filled with its full colour instead of a pale one, because the picture or the person asks for it. Nil for pale, also in what was saved before.
     var strong: Bool?
+    /// Of an art that paints in its own way: with what.
+    var paint: Paint?
     /// The part of a character it belongs to, which turns by itself.
     var limb: Limb?
     var face: Face?
@@ -54,6 +56,14 @@ nonisolated struct PadItem: Codable, Equatable {
     var replaces: Int?
     /// How far it was moved from there.
     var moved: CGPoint?
+    /// How many times as large it became with that.
+    var grown: Double?
+    /// How far words, a box with words or many small things are turned, clockwise, in radians. Everything else is turned point by point.
+    var turn: Double?
+    /// How many times as large as usual its words are written, or as thick its lines are drawn. Words that have it stay exactly where they were put.
+    var size: Double?
+    /// It was copied: a second sign beside the first is no correction of it, and a second chart does not take the place of the other.
+    var isApart: Bool?
     /// What the answer wants done to lines that are there, until the lesson has worked it out on the sheet. Never kept.
     struct Change: Codable, Equatable {
         var steps: [Int], items: [Int]
@@ -61,6 +71,8 @@ nonisolated struct PadItem: Codable, Equatable {
         var by: CGPoint?
         var color: LessonColor?
         var isQuiet = false, strong = false
+        /// In an art with colours of its own.
+        var tint: Int?, tintName = ""
         var wipes = false
     }
     var change: Change?
@@ -86,9 +98,12 @@ nonisolated struct PadItem: Codable, Equatable {
     /// `keepsTrace`: it still is a copy of the line it was.
     func mapped(_ k: Double, keepsTrace: Bool = false, _ on: (CGPoint) -> CGPoint) -> PadItem {
         var out = self
+        // A broad brush is broader when what it painted is made larger.
+        if let s = paint?.size { out.paint?.size = s * k }
+        if let s = size { out.size = s * k }
         if let p = limb?.pivot { out.limb?.pivot = on(p) }
         if let p = face?.pivot { out.face?.pivot = on(p) }
-        if !keepsTrace { (out.replaces, out.moved, out.erases) = (nil, nil, nil) }
+        if !keepsTrace { (out.replaces, out.moved, out.erases, out.grown) = (nil, nil, nil, nil) }
         switch shape {
         case .text(let at, let centred, let big): out.shape = .text(at: on(at), centred: centred, big: big)
         case .box(let r, let round): let o = on(r.origin), e = on(CGPoint(x: r.maxX, y: r.maxY)); out.shape = .box(CGRect(x: o.x, y: o.y, width: max(0.002, e.x - o.x), height: max(0.002, e.y - o.y)), round: round)
@@ -101,15 +116,15 @@ nonisolated struct PadItem: Codable, Equatable {
     var bounds: CGRect {
         switch shape {
         case .text(let at, _, _): CGRect(origin: at, size: .zero)
-        case .box(let r, _): r
-        case .many(let r): r.bounds
+        case .box(let r, _): r.turned(turn, about: r.middle)
+        case .many(let r): if let turn { CGRect.around(r.area.map { [m = r.bounds.middle] p in p.turned(turn, about: m) }) } else { r.bounds }
         case .line(let path, _, _, _): path.dropFirst().reduce(CGRect(origin: path.first ?? .zero, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
         }
     }
     /// The colour in the words the AI uses.
-    var ink: String { (strong == true ? "strong " : "") + (color?.rawValue ?? (isQuiet ? "gray" : "ink")) }
+    var ink: String { if let p = paint { return p.name + (p.other.map { " to " + (p.otherName ?? String(format: "#%06x", $0)) } ?? "") + (p.manner.map { " \($0)" } ?? "") }; return (strong == true ? "strong " : "") + (color?.rawValue ?? (isQuiet ? "gray" : "ink")) }
     /// The colour alone, to tell which lines of a thing have the same one.
-    var hue: String { color?.rawValue ?? (isQuiet ? "gray" : "ink") }
+    var hue: String { paint?.name ?? color?.rawValue ?? (isQuiet ? "gray" : "ink") }
     /// A colour as the AI writes it, "strong " before it for a full one. Any other word is the ink, and not `isKnown`.
     static func pen(_ v: Any?) -> (color: LessonColor?, isQuiet: Bool, strong: Bool, isKnown: Bool) {
         let word = v as? String ?? "", strong = word.hasPrefix("strong "), name = strong ? String(word.dropFirst(7)) : word, color = LessonColor(rawValue: name)
@@ -121,6 +136,30 @@ nonisolated struct PadItem: Codable, Equatable {
     init(shape: Shape, text: String, color: LessonColor?, isQuiet: Bool, room: Double? = nil) { (self.shape, self.text, self.color, self.isQuiet, self.room) = (shape, text, color, isQuiet, room) }
     /// What one entry of the answer draws, which for a chart is a lot.
     /// `body` is the filled shape written before it, which a repeat without an area of its own fills.
+    /// `art`: the colours and ways of its own.
+    @MainActor static func all(_ m: [String: Any], in body: PadItem? = nil, art: ArtGuide?) -> [PadItem] {
+        guard let art, m["k"] as? String != "chart", m["k"] as? String != "t" else { return all(m, in: body) }
+        func hex(_ v: Any?) -> Int? { (v as? String).flatMap { Paint.hex($0, art.colors) } }
+        var plain = m
+        let isRecolor = m["k"] as? String == "recolor"
+        plain[isRecolor ? "color" : "c"] = "ink"
+        let tint = hex(m[isRecolor ? "color" : "c"]), name = Words.clean(m[isRecolor ? "color" : "c"], 24)
+        if isRecolor, tint == nil { return [] }
+        var out = all(plain, in: body)
+        for i in out.indices {
+            if var change = out[i].change { if isRecolor { (change.tint, change.tintName) = (tint, name); out[i].change = change }; continue }
+            guard !out[i].isEraser else { continue }
+            var paint = Paint(tint: tint ?? art.colors.first?.hex ?? 0x555555, name: tint == nil ? art.colors.first?.name ?? "#555555" : name)
+            paint.other = hex(m["d"])
+            if paint.other != nil, !art.colors.isEmpty { paint.otherName = Words.clean(m["d"], 24) }
+            // A caption or what somebody says is longer than a name.
+            if !out[i].text.isEmpty { out[i].text = Words.clean(m["t"], 90) }
+            if let manner = m["m"] as? String, art.manners.contains(manner) { paint.manner = manner }
+            if let size = (m["s"] as? NSNumber)?.doubleValue, size.isFinite, size > 0 { paint.size = min(1000, size) }
+            (out[i].paint, out[i].color, out[i].isQuiet, out[i].strong) = (paint, Paint.chalk(paint.tint), false, nil)
+        }
+        return out
+    }
     @MainActor static func all(_ m: [String: Any], in body: PadItem? = nil) -> [PadItem] {
         if let r = Repeat(m, in: body) { 
             let pen = pen(m["c"])
@@ -162,13 +201,13 @@ nonisolated struct PadItem: Codable, Equatable {
     var described: String? {
         guard !isEraser else { return nil }
         func n(_ v: CGFloat) -> String { String(Int((v * Pad.scale).rounded())) }
-        let corners = Self.corners
+        let corners = Self.corners, slope = turn.map { " turned \(Int(($0 * 180 / .pi).rounded())) degrees clockwise" } ?? ""
         if let chart { return "chart " + chart.prefix(700) }
         guard !isChart else { return nil }
         switch shape {
-        case .text(let at, let centred, _): return "text \(centred ? "centre" : "left") [\(n(at.x)),\(n(at.y))] \(ink) \"\(text)\""
-        case .box(let r, let round): return "\(round ? "oval" : "rect") box \(corners(r)) \(ink)" + (text.isEmpty ? "" : " \"\(text)\"")
-        case .many(let r): return "\(r.described) in \(corners(r.bounds)) \(ink)"
+        case .text(let at, let centred, _): return "text \(centred ? "centre" : "left") [\(n(at.x)),\(n(at.y))] \(ink) \"\(text)\"" + slope
+        case .box(let r, let round): return "\(round ? "oval" : "rect") box \(corners(r)) \(ink)" + (text.isEmpty ? "" : " \"\(text)\"") + slope
+        case .many(let r): return "\(r.described) in \(corners(r.bounds)) \(ink)" + slope
         case .line(let path, let tip, let closed, _):
             guard let a = path.first, let b = path.last else { return nil }
             if closed { return "filled shape in \(corners(bounds)) \(ink)" }
@@ -313,9 +352,21 @@ nonisolated enum Pad {
     static func replaced(_ items: [PadItem]) -> [Int: Int] {
         var out: [Int: Int] = [:]
         // A sheet has one chart. All of the old one goes as soon as the new one begins.
-        if let new = items.lastIndex(where: { $0.chart != nil }) { for i in 0..<new where items[i].isChart { out[i] = new } }
+        if !items.contains(where: { $0.isChart && $0.isApart == true }) {
+            if let new = items.lastIndex(where: { $0.chart != nil }) { for i in 0..<new where items[i].isChart { out[i] = new } }
+        } else {
+            // With copies on it there are several: a chart that is given again takes the place of the one it lies on.
+            let starts = items.indices.filter { items[$0].chart != nil }
+            func all(_ s: Int) -> [Int] { let end = items.indices.first { $0 > s && (!items[$0].isChart || items[$0].chart != nil) } ?? items.count; return Array(s..<end) }
+            func room(_ s: Int) -> CGRect { all(s).reduce(CGRect.null) { $0.union(items[$1].bounds) } }
+            for new in starts.dropFirst() where items[new].isApart != true {
+                let own = room(new), there = starts.filter { $0 < new && out[$0] == nil }
+                func over(_ s: Int) -> Double { let i = room(s).intersection(own); return i.isNull ? 0 : i.width * i.height }
+                if let old = there.max(by: { over($0) < over($1) }) { for i in all(old) { out[i] = new } }
+            }
+        }
         // What was only moved there replaces nothing: two boxes that change places both stay.
-        for (j, new) in items.enumerated() where !new.isChart && !new.text.isEmpty && new.replaces == nil {
+        for (j, new) in items.enumerated() where !new.isChart && !new.text.isEmpty && new.replaces == nil && new.isApart != true {
             for (i, old) in items.prefix(j).enumerated() where !old.isChart && !old.text.isEmpty && out[i] == nil {
                 switch (old.shape, new.shape) {
                 case (.box(let a, _), .box(let b, _)):
@@ -360,6 +411,25 @@ nonisolated enum Pad {
     /// A repeat waits for what it lies on. In a picture that is asked for every line does, for the topmost earlier shape that it mostly lies or stands on; and a shape
     /// that hides what is behind it waits for what it covers, or a stick would draw where nothing is seen. Only earlier lines are waited for, so it always goes on.
     static func grounds(_ items: [PadItem], from first: Int = 0) -> [Int: Set<Int>] {
+        var out = bases(items, from: first)
+        // An outline that is a line of its own comes before the colour inside, though it lies on top of it: the only later line that is waited for.
+        for (i, j) in rims(items, from: first) { out[j] = (out[i] ?? []).subtracting([j]); out[i, default: []].insert(j) }
+        return out
+    }
+    /// A filled shape without an outline of its own, and the closed line around it that comes soon after.
+    static func rims(_ items: [PadItem], from first: Int = 0) -> [Int: Int] {
+        var out: [Int: Int] = [:]
+        for i in items.indices.dropFirst(first) where items[i].isArea && ["crayon", "flat", "soft"].contains(items[i].paint?.manner) && !items[i].isEraser {
+            let b = items[i].bounds
+            out[i] = items.indices.dropFirst(i + 1).prefix(3).first { j in
+                guard ["pen", "line"].contains(items[j].paint?.manner), !items[j].isEraser, items[j].replaces == nil else { return false }
+                let c = items[j].bounds
+                return abs(b.minX - c.minX) < 0.008 && abs(b.maxX - c.maxX) < 0.008 && abs(b.minY - c.minY) < 0.008 && abs(b.maxY - c.maxY) < 0.008
+            }
+        }
+        return out
+    }
+    private static func bases(_ items: [PadItem], from first: Int) -> [Int: Set<Int>] {
         var out: [Int: Set<Int>] = [:]
         // A shape that is moved below a repeat only later comes after it, though it lies in a lower layer.
         for i in items.indices.dropFirst(first) { if let b = body(of: i, in: items), b < i { out[i] = [b] } }
@@ -480,13 +550,14 @@ nonisolated enum Pad {
         return out
     }
 
-    static func font(_ big: Bool) -> CGFloat { big ? 20 : 15 }
+    static func font(_ big: Bool, _ item: PadItem? = nil) -> CGFloat { (big ? 20 : 15) * CGFloat(item?.size ?? 1) }
     @MainActor static func width(_ text: String, _ size: CGFloat) -> CGFloat { let wide = Handwriting.shared.wide; return text.unicodeScalars.reduce(4) { $0 + ($1.value > 0x2e80 ? size * 1.06 * wide.han : size * 0.56 * wide.latin) } }
 
     static func isSign(_ text: String) -> Bool { text.count == 1 && !text.contains { $0.isLetter || $0.isNumber } }
     /// The frame of every text and box, in points on a page this wide. Earlier ones never move when later ones come.
-    @MainActor static func frames(_ items: [PadItem], width: CGFloat) -> [CGRect?] {
-        func tall(_ text: String) -> CGFloat { CGFloat(Handwriting.shared.tall(text)) }
+    @MainActor static func frames(_ items: [PadItem], width: CGFloat, letters: ArtLetters? = nil) -> [CGRect?] {
+        func wide(_ text: String, _ size: CGFloat) -> CGFloat { letters?.width(text, size) ?? Self.width(text, size) }
+        func tall(_ text: String) -> CGFloat { letters?.scale ?? CGFloat(Handwriting.shared.tall(text)) }
         let page = CGRect(x: 2, y: 2, width: width - 4, height: width * height - 4)
         // A place that was given up is free for what comes then.
         let gone = replaced(items)
@@ -517,24 +588,30 @@ nonisolated enum Pad {
             case .box(let b, _):
                 // Tall enough for one line, also when it was drawn flatter.
                 let r = CGRect(x: b.minX * width, y: b.minY * width, width: b.width * width, height: b.height * width)
-                let f = item.room != nil || item.text.isEmpty && !page.insetBy(dx: -6, dy: -6).contains(r) ? r : inside(r.insetBy(dx: 0, dy: min(0, (r.height - (item.text.isEmpty ? 4 : 24)) / 2)))
+                let f = item.room != nil || item.turn != nil || item.text.isEmpty && !page.insetBy(dx: -6, dy: -6).contains(r) ? r : inside(r.insetBy(dx: 0, dy: min(0, (r.height - (item.text.isEmpty ? 4 : 24 * CGFloat(item.size ?? 1))) / 2)))
                 // Empty boxes are containers and pictures of things: words may lie on them.
                 if !item.text.isEmpty {
                     all.append((f, out.count))
-                    let w = min(f.width, Self.width(item.text, font(false))), h = min(f.height, font(false) * 1.4)
+                    let w = min(f.width, wide(item.text, font(false, item))), h = min(f.height, font(false, item) * 1.4)
                     inks.append((CGRect(x: f.midX - w / 2, y: f.midY - h / 2, width: w, height: h), out.count))
                 }
                 out.append(f)
+            case .text(let at, let centred, let big) where item.turn != nil || item.size != nil:
+                // Turned by hand it stays exactly where it was put.
+                let w = min(wide(item.text, font(big, item)), item.room.map { $0 * width } ?? .infinity), h = font(big, item) * 1.4 * tall(item.text), f = CGRect(x: at.x * width - (centred ? w / 2 : 0), y: at.y * width - h / 2, width: w, height: h), room = f.turned(item.turn, about: CGPoint(x: at.x * width, y: at.y * width))
+                all.append((room, out.count))
+                inks.append((room, out.count))
+                out.append(f)
             case .text(let at, let centred, let big):
                 if let room = item.room {
-                    let w = min(Self.width(item.text, font(big)), room * width), h = font(big) * 1.4 * tall(item.text)
+                    let w = min(wide(item.text, font(big, item)), room * width), h = font(big, item) * 1.4 * tall(item.text)
                     let f = inside(CGRect(x: at.x * width - (centred ? w / 2 : 0), y: at.y * width - h / 2, width: w, height: h))
                     all.append((f, out.count))
                     inks.append((f, out.count))
                     out.append(f)
                     continue
                 }
-                let size = font(big), w = min(page.width, Self.width(item.text, size)), h = size * 1.4 * tall(item.text), x = at.x * width - (centred ? w / 2 : 0), y = at.y * width - h / 2
+                let size = font(big, item), w = min(page.width, wide(item.text, size)), h = size * 1.4 * tall(item.text), x = at.x * width - (centred ? w / 2 : 0), y = at.y * width - h / 2
                 // A plus, a minus or another sign alone says what is right beside it: it stays exactly there, and takes only the room of its ink.
                 if isSign(item.text) {
                     let side = size * 0.55, ink = { (r: CGRect) in CGRect(x: r.midX - side / 2, y: r.midY - side / 2, width: side, height: side) }

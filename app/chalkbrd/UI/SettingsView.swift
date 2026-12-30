@@ -14,7 +14,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .account: ["artist", "usesKey", "keyArtist"]
         case .talking: ["talkKey", "talkKeys", "talkStays", "microphone", "writer", "silenceLimit", "eagerness", "hotKey"]
         case .voice: ["narrate", "speaker", "speechRate", "speaksInPauses", "captions", "captionScale"]
-        case .drawing: ["drawingStyle", "paper", "englishFont", "chineseFont", "englishSize", "chineseSize", "stripOnHover", "hidesBar", "theme", "animates", "movesLively", "livesOn", "chalkSpecks", "wobble"]
+        case .drawing: ["drawingStyle", "paper", "englishFont", "chineseFont", "englishSize", "chineseSize", "stripOnHover", "hidesBar", "theme", "animates", "movesLively", "livesOn", "chalkSpecks", "wobble", "nameLeast", "nameSize", "handleStrength", "handlesInStyle", "showsTitles"]
         case .chalk: ["handMode", "tray", "trayMoved", "chalkDockScreen", "trayUpright", "trayFan", "trayLightning", "trayGlow", "edgeGlow", "marker", "cursorLook", "singleTool", "markerColor", "markerDistance", "chalkStyle", "chalkSize", "flyBackSpeed", "trailSpeed", "trailLength", "dockSpacing", "fanDegrees", "fanReach", "chalkWeight", "chalkHeaviness", "chalkFloatRange", "chalkFloatSpeed", "chalkSwing", "chalkDock"]
         case .library: ["libraryFolder", "sharesPhotos"]
         }
@@ -25,7 +25,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .account: ["Sign in, account, ChatGPT plan, usage", "OpenAI API key, billed for each use", "AI model", "How long it thinks, effort", "Speed of the AI, fast"]
         case .talking: ["Talk with keys", "Keys to hold or tap, Control and Shift", "Shortcut that shows and hides the board", "Microphone", "Speech to text: ChatGPT or this Mac", "Close the microphone after silence", "How soon it begins to draw in a story"]
         case .voice: ["Say sentences aloud, sound, mute", "Voice of ChatGPT or the Mac", "Speed of the voice", "Speak in pauses, headphones", "Captions, subtitles", "Size of the captions"]
-        case .drawing: ["Pen style of new boards", "Blackboard, dark specks in the chalk", "Wobbly lines, how wobbly", "Paper, cream or dark", "English handwriting, font", "Chinese handwriting, font", "Size of the letters", "Pages at the left edge", "Hide the bar", "Light and dark appearance, theme", "Movement: animate characters", "Movement, calm or lively", "Live background, wind"]
+        case .drawing: ["Art style of new boards, pen style", "Blackboard, dark specks in the chalk", "Wobbly lines, how wobbly", "Paper, cream or dark", "English handwriting, font", "Chinese handwriting, font", "Size of the letters", "Names of things, smallest and largest size", "Title on the pages", "Pages at the left edge", "Hide the bar", "Light and dark appearance, theme", "Movement: animate characters", "Movement, calm or lively", "Live background, wind"]
         case .chalk: ["Draw by hand: as it is, polish or generate", "Where the chalk flies, edge of the screen, left right top bottom", "Vertical or horizontal, how far it is fanned out", "Lightning, flashes", "Glow at the tips of the chalk", "Rainbow light at the edge of the window", "Show the chalk", "Chalk dock or trail, marker, cursor", "First color of the chalk", "Drawn or soft chalk", "Size of the chalk", "Speed back home", "Space between the sticks", "How far the dock opens", "Floating and swing"]
         case .library: ["Folder of the library", "Move the library", "Send photos to ChatGPT, privacy"]
         }
@@ -35,7 +35,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         return parts.isEmpty ? [] : allCases.flatMap { p in p.words.filter { w in parts.allSatisfy { (w + " " + p.title).localizedStandardContains($0) } }.map { (p, $0) } }
     }
     /// Kept, but nothing somebody sets.
-    static let silent = ["hasSeenWelcome", "spoken"]
+    static let silent = ["hasSeenWelcome", "spoken", "lastInk", "beginsInChalk"]
 }
 
 struct SettingsView: View {
@@ -141,7 +141,19 @@ struct SettingsView: View {
             FontRow(title: "English", family: p.englishFont, size: p.englishSize, sample: "The quick brown fox")
             FontRow(title: "Chinese", family: p.chineseFont, size: p.chineseSize, sample: "你好，画一只猫")
         }
+        Section("Names of things") {
+            // One never passes the other.
+            nameSize("Smallest size", Binding { p.wrappedValue.nameLeast } set: { p.wrappedValue.nameLeast = $0; p.wrappedValue.nameSize = max($0, p.wrappedValue.nameSize) }, "things.name.least")
+            nameSize("Largest size", Binding { p.wrappedValue.nameSize } set: { p.wrappedValue.nameSize = $0; p.wrappedValue.nameLeast = min($0, p.wrappedValue.nameLeast) }, "things.name.most")
+            Text("The name above a picked thing grows with it, between these two.").font(.caption).foregroundStyle(.secondary)
+        }
+        Section("Frame around a picked thing") {
+            LabeledContent("Opacity") { HStack { Slider(value: Binding { p.wrappedValue.handleStrength } set: { p.wrappedValue.handleStrength = ($0 * 20).rounded() / 20 }, in: Preferences.handleStrengths).frame(width: 220).accessibilityIdentifier("things.handles"); Text("\(Int((p.wrappedValue.handleStrength * 100).rounded())) %").monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing) } }
+            Text("How strongly the frame, its round handles and the dots for arms and legs are seen.").font(.caption).foregroundStyle(.secondary)
+            Toggle("Draw them in the style of the board", isOn: p.handlesInStyle).accessibilityIdentifier("things.handles.style")
+        }
         Section("The board") {
+            Toggle("Title on the pages", isOn: p.showsTitles)
             Toggle("Pages slide in at the left edge", isOn: p.stripOnHover)
             Toggle("Hide the bar when it is not used", isOn: p.hidesBar)
             Picker("Library and settings", selection: p.theme) { ForEach(Preferences.Theme.allCases, id: \.self) { Text($0.title).tag($0) } }
@@ -189,6 +201,9 @@ struct SettingsView: View {
             Toggle("Photos may be sent to ChatGPT", isOn: p.sharesPhotos)
             Text("A photo goes along with what you ask about its page, and when you speak of the photo later on the same board. Off: no photo is sent, also none that is on a page already.").font(.caption).foregroundStyle(.secondary)
         }
+    }
+    private func nameSize(_ title: String, _ value: Binding<Double>, _ id: String) -> some View {
+        LabeledContent(title) { HStack { Slider(value: Binding { value.wrappedValue } set: { value.wrappedValue = $0.rounded() }, in: 12...120).frame(width: 220).accessibilityIdentifier(id); Text("\(Int(value.wrappedValue))").monospacedDigit().foregroundStyle(.secondary).frame(width: 30, alignment: .trailing) } }
     }
     private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View { LabeledContent(title) { Slider(value: value, in: range).frame(width: 220) } }
 }

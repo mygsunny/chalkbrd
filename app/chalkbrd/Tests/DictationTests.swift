@@ -42,6 +42,14 @@ import Testing
         try play([(false, 4), (true, 0.06), (false, 3)], to: c); c.finish()
         #expect(pieces().isEmpty && c.pieces == 0 && c.whole() != nil)
     }
+    /// "Tree", said while the keys are held, and then nothing more: that is a wish, however short or quiet.
+    @Test func aShortWordIsHeardWhileTheKeysAreHeld() throws {
+        for (long, loud) in [(0.18, 0.2), (0.4, 0.011)] as [(Double, Float)] {
+            let (c, pieces) = cutter()
+            try play([(false, 0.6), (true, long), (false, 2)], to: c, loud: loud); c.finish()
+            #expect(pieces().count == 1, "\(long) \(loud)")
+        }
+    }
     /// Somebody who never pauses is not waited for without an end.
     @Test func whoDoesNotPauseIsCutAtLast() throws {
         let (c, pieces) = cutter()

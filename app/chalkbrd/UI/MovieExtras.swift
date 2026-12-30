@@ -14,7 +14,7 @@ struct MovieCard: Equatable {
         return text.map { MovieCard(kind: .title, text: $0) }
     }
     static func end(_ board: Board) -> MovieCard { MovieCard(kind: .end, text: Handwriting.hasChinese(title(board)?.text ?? "") ? "完" : "The End") }
-    /// When a line is there, and how it comes: one after the other, in the pace of the style.
+    /// When a line is there, and how it comes: one after the other, in the pace of the art.
     static func seen(_ line: Int, at t: Double, rate: Double) -> Double { Choreography.ease(((t * rate + 0.001).rounded(.down) / rate - 0.3 - Double(line) * 0.22) / 0.45) }
 
     /// The picture behind the words.
@@ -27,17 +27,18 @@ struct MovieCard: Equatable {
     static func below(_ seen: Double) -> Double { (1 - seen) * 0.045 }
     /// Each line of the words as a picture as large as the page.
     func lines(_ page: BoardPage, _ style: DrawingStyle, _ size: CGSize) -> [CGImage] {
-        let look = CardWords(text: text, style: style, isEnd: kind == .end, isPale: !(style.paper ?? page.paper).isDark, k: size.width / Pad.wide)
+        let look = CardWords(text: text, style: style, isEnd: kind == .end, isPale: CardGround.isPale(style, style.paper ?? page.paper), k: size.width / Pad.wide)
         return look.lines.indices.compactMap { i in Self.picture(CardWords(text: text, style: style, isEnd: look.isEnd, isPale: look.isPale, k: look.k, only: i), size) }
     }
     static func picture(_ v: some View, _ size: CGSize) -> CGImage? { let r = ImageRenderer(content: v.frame(width: size.width, height: size.height).clipped().environment(\.colorScheme, .light)); r.scale = 1; return r.cgImage }
 }
 
-/// The page itself. Towards the words it goes softly out of focus and into the dark.
+/// The page itself. Towards the words it goes softly out of focus and into the dark; small squares stay squares.
 struct CardGround: View {
     let page: BoardPage, style: DrawingStyle, size: CGSize, isEnd: Bool, lines: Int, photo: (UUID) -> NSImage?
     /// A drawing on light paper stays whole and clear down to its lower edge, without any fading: its dark words have a small white shadow instead.
-    private var isPale: Bool { !(style.paper ?? page.paper).isDark }
+    static func isPale(_ style: DrawingStyle, _ paper: PaperTone) -> Bool { !paper.isDark && (!style.isArt || style == .inkBrush) }
+    private var isPale: Bool { Self.isPale(style, style.paper ?? page.paper) }
     private var ink: Color { isPale ? (style.paper ?? page.paper).sheet : .black }
     /// Where it begins, higher for more lines.
     private var top: CGFloat { lines > 2 ? 0.08 : lines == 2 ? 0.24 : 0.38 }
@@ -48,7 +49,7 @@ struct CardGround: View {
             if let whole = MovieCard.picture(StillPage(page: page, style: style, width: size.width, photo: photo), size) {
                 let image = Image(decorative: whole, scale: 1).resizable()
                 image.frame(width: size.width, height: size.height)
-                if isEnd || !isPale {
+                if style != .pixel, isEnd || !isPale {
                     // Larger than the page, or its soft edge would be seen.
                     image.frame(width: size.width + 40 * k, height: size.height + 25 * k).blur(radius: (isEnd ? 11 : 9) * k).frame(width: size.width, height: size.height).clipped()
                         .mask { if isEnd { Rectangle() } else { LinearGradient(stops: [.init(color: .clear, location: top + 0.08), .init(color: .black, location: 0.8)], startPoint: .top, endPoint: .bottom) } }
@@ -72,7 +73,7 @@ struct CardWords: View {
     var only: Int?
     private static let glow: [CGFloat] = [24, 24, 18, 18, 12, 7], margin: CGFloat = 36, most: CGFloat = 500
     private var isHan: Bool { Handwriting.hasChinese(text) }
-    /// The handwriting of the notepads in every style: never the letters of the Mac. It is small for its size.
+    /// The handwriting of the notepads in every style: never the letters of the Mac or of an art. It is small for its size.
     private var tallest: CGFloat { isHan ? 62 : 70 }
     private func written(_ line: String, _ size: CGFloat) -> Text { Handwriting.shared.text(line, size) }
     /// How wide a line is in letters of 100.
@@ -160,7 +161,7 @@ struct Subtitle: Equatable {
         let best = stride(from: max(0, middle - far), to: min(sound.count - n, middle + far), by: n / 2).map { i in (i, sound[i..<i + n].reduce(Float(0)) { $0 + abs($1) } * (1 + Float(abs(i - middle)) / Float(far))) }.min { $0.1 < $1.1 }
         return best.map { Double($0.0 + n / 2) / Reel.rate } ?? t
     }
-    /// White on a dark strip, which can be read on everything.
+    /// White on a dark strip, which can be read on every art.
     func picture(_ size: CGSize) -> CGImage? {
         let k = size.width / Pad.wide
         let r = ImageRenderer(content: Text(verbatim: Self.lines(text).joined(separator: "\n")).font(.system(size: Self.font * k, weight: .semibold)).multilineTextAlignment(.center).lineSpacing(1 * k).foregroundStyle(.white).fixedSize()

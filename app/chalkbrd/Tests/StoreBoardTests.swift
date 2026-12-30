@@ -38,7 +38,7 @@ struct StoreBoardTests {
         var board = first, history = History()
         history.note(first, group: 1, name: "Draw a dog")
         board.pages[0].photos = [Photo(id: photo, box: CGRect(x: 0.5, y: 0.1, width: 0.3, height: 0.2), words: "BEWARE")]
-        board.pages.append(BoardPage(title: "Night", steps: [Step(id: 2, name: "moon", sketch: [PadItem(paper: .night)])]))
+        board.pages.append(BoardPage(title: "Night", steps: [Step(id: 2, name: "moon", sketch: [PadItem(paper: .night)], tile: 1)], tiles: [Tile(id: 1, [2, 1, 2, 2])!]))
         board.style = .crayon
         try store.keep(photo: photo, jpeg, of: board.id)
         store.picture = { _ in Data([9, 9]) }

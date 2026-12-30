@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// A story as one file for any browser: the painted parts, how each of them moves, the voice, and a small player. As Flash did it, nothing is kept twice: however long
 /// a page moves, its parts are there once.
 @MainActor enum LivingPage {
-    /// How often the place of a part is written down in a second; between two the player goes on evenly, unless the style moves in little jerks.
+    /// How often the place of a part is written down in a second; between two the player goes on evenly, unless the art moves in little jerks.
     static let steps = 15.0
 
     static func write(_ reels: [Reel], _ board: Board, _ order: MovieOrder, to url: URL, isLive: Bool, photo: @escaping (UUID) -> NSImage?, done: (Double) -> Void) async throws {
@@ -22,7 +22,7 @@ import UniformTypeIdentifiers
             await Task.yield()
             try Task.checkCancellation()
         }
-        var story: [String: Any] = ["round": Alive.round, "said": order.hasSubtitles, "pages": pages]
+        var story: [String: Any] = ["round": Alive.round, "sharp": board.style.moving.isSharp, "said": order.hasSubtitles, "pages": pages]
         if order.hasMusic {
             // One piece for the whole story. The player makes it softer while somebody speaks.
             let scenes = reels.map { (lasts: $0.lasts + $0.rests, mood: $0.page.mood) }, seed = board.id.uuidString, loud = Music.loud(below: reels.flatMap(\.voice).map(\.sound)), all = at
@@ -41,9 +41,9 @@ import UniformTypeIdentifiers
         if let card = reel.card { return try self.card(card, reel, style, size, photo) }
         guard let scene = await StageScene.make(reel.page, film: reel.page.film, isLive: isLive, style: style, width: size.width, scale: 1, always: true, photo: photo) else { try Task.checkCancellation(); throw Movie.Failure() }
         (scene.size, scene.filmAt, scene.isMovie, scene.speaking) = (size, reel.filmAt, true, { reel.speaking($0) })
-        let (under, over) = Movie.layers(reel.page, style, size), pieces = scene.pieces
+        let (under, over) = Movie.layers(reel.page, style, size), pieces = scene.pieces, moving = style.moving
         // The film once, and after it one round of what goes on for ever.
-        let rate = min(steps, style.rate), ends = max(reel.voice.last.map { $0.at + Double($0.sound.count) / Reel.rate + 0.1 } ?? 0, reel.page.film.map { reel.filmAt + $0.lasts + 0.2 } ?? 1), first = Int((ends * rate).rounded(.up)), round = Int((Alive.round * rate).rounded())
+        let rate = min(steps, moving.rate), ends = max(reel.voice.last.map { $0.at + Double($0.sound.count) / Reel.rate + 0.1 } ?? 0, reel.page.film.map { reel.filmAt + $0.lasts + 0.2 } ?? 1), first = Int((ends * rate).rounded(.up)), round = Int((Alive.round * rate).rounded())
         let isAlive = isLive && reel.page.isAlive, count = first + (isAlive ? round : 1)
         var tracks = pieces.map { _ in [[Double]]() }
         for i in 0..<count {
@@ -60,9 +60,10 @@ import UniformTypeIdentifiers
                 return v.allSatisfy { $0 == v[0] } ? v[0] as Any : v as Any
             }
             if p.alive != .still { part["live"] = ["is": p.alive.rawValue, "seed": rounded(p.seed, 10_000), "hung": p.isHung, "right": p.isRight, "left": p.isLeft, "box": [p.box.minX - p.room.minX, p.box.minY - p.room.minY, p.box.width, p.box.height].map { rounded($0, 100) }] as [String: Any] }
+            if let f = p.frame { part["clip"] = [f.minX, f.minY, f.width, f.height].map { rounded($0 * Pad.wide, 100) } }
             parts.append(part)
         }
-        var out: [String: Any] = ["parts": parts, "rate": rate, "first": first, "jerks": style.rate < 20]
+        var out: [String: Any] = ["parts": parts, "rate": rate, "first": first, "jerks": moving.rate < 20]
         if let under { out["under"] = packed(under, isOpaque: true) }
         if let over { out["over"] = packed(over, isOpaque: false) }
         let said = Subtitle.all(reel).map { [rounded($0.from, 100), rounded($0.to, 100), Subtitle.lines($0.text).joined(separator: "\n")] as [Any] }
@@ -74,17 +75,17 @@ import UniformTypeIdentifiers
     /// The title or the end: its picture, and each line of its words as a part that comes.
     private static func card(_ card: MovieCard, _ reel: Reel, _ style: DrawingStyle, _ size: CGSize, _ photo: @escaping (UUID) -> NSImage?) throws -> [String: Any] {
         guard let ground = card.ground(reel.page, style, size, photo: photo), let under = packed(ground, isOpaque: true) else { throw Movie.Failure() }
-        let rate = min(steps, style.rate), high = Pad.wide * Pad.height, count = Int(card.lasts * rate)
+        let rate = min(steps, style.moving.rate), high = Pad.wide * Pad.height, count = Int(card.lasts * rate)
         let parts = card.lines(reel.page, style, size).enumerated().compactMap { i, line in packed(line, isOpaque: false).map { src -> [String: Any] in
             let seen = (0..<count).map { MovieCard.seen(i, at: Double($0) / rate, rate: rate) }
             func track(_ v: [Double]) -> [Double] { v.map { rounded($0, 1000) } }
-            return ["src": src, "w": Pad.wide, "h": high, "t": [1, 0, 0, 1, 0, track(seen.map { MovieCard.below($0) * high }), track(seen), 0, i] as [Any]]
+            return ["src": src, "w": Pad.wide, "h": high, "t": [1, 0, 0, 1, 0, track(seen.map { MovieCard.below(style.moving.isSharp ? $0.rounded() : $0) * high }), track(style.moving.isSharp ? seen.map { $0.rounded() } : seen), 0, i] as [Any]]
         } }
-        return ["under": under, "parts": parts, "rate": rate, "first": count, "jerks": rate < 20 && style.rate < 20, "card": true]
+        return ["under": under, "parts": parts, "rate": rate, "first": count, "jerks": rate < 20 && style.moving.rate < 20, "card": true]
     }
     private nonisolated static func rounded(_ v: Double, _ k: Double) -> Double { let r = (v * k).rounded() / k; return r == 0 ? 0 : r }
 
-    /// The smallest of the ways to keep a picture.
+    /// The smaller one of two ways to keep a picture: small squares are smaller as they are, paint is not.
     static func packed(_ picture: CGImage, isOpaque: Bool) -> String? {
         // A picture that has no transparency, only room for it, would be written as if nothing of it were seen.
         let image = [.noneSkipLast, .noneSkipFirst].contains(picture.alphaInfo) ? { let c = CGContext(data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue); c?.draw(picture, in: CGRect(x: 0, y: 0, width: picture.width, height: picture.height)); return c?.makeImage() ?? picture }() : picture
@@ -134,19 +135,19 @@ import UniformTypeIdentifiers
     if(is=='flow')return[sin(s+Y*9)*.006*j,sin(s*1.5+X*14+Y*5)*.012*j];if(is=='flicker'){const f=Y*Y;return[(sin(s*9+Y*5)*.05+sin(s*14.25)*.025)*f*j,(sin(s*11)*.06+sin(s*6.75)*.05)*f*j]}return[0,0]}
     // Strips of whole dots, each only moved along itself, so that none lies on another and no line is seen between them.
     function strips(i,q,t,j){if(!j)return x.drawImage(i,0,0,q.w,q.h);const L=q.live,b=L.box,up=L.is=='flow'||L.is=='flutter'&&!L.hung,w=q.w,h=q.h,I=i.width,J=i.height,r=I/w,P=Math.ceil(40*r),m=q.m||(q.m=document.createElement('canvas')),s=Math.max(1,Math.round((up?I:J)/300));
-    m.width=I+(up?0:2*P);m.height=J+(up?2*P:0);const g=m.getContext('2d');const C=v=>Math.min(1,Math.max(0,v));
+    m.width=I+(up?0:2*P);m.height=J+(up?2*P:0);const g=m.getContext('2d');g.imageSmoothingEnabled=!S.sharp;const C=v=>Math.min(1,Math.max(0,v));
     if(up)for(let a=0;a<I;a+=s){const z=Math.min(s,I-a),e=bend(L.is,C(((a+z/2)/r-b[0])/b[2]),.5,t,L,j);g.drawImage(i,a,0,z,J,a,P-e[1]*b[3]*r,z,J)}
     else for(let a=0;a<J;a+=s){const z=Math.min(s,J-a),e=bend(L.is,.5,C(1-((a+z/2)/r-b[1])/b[3]),t,L,j);g.drawImage(i,0,a,I,z,P+e[0]*b[2]*r,a,I,z)}
     if(L.is=='flicker'){const e=1+bend(L.is,.5,1,t,L,j)[1],o=b[1]+b[3];x.transform(1,0,0,e,0,o*(1-e))}
     x.drawImage(m,up?0:-P/r,up?-P/r:0,m.width/r,m.height/r)}
     function gust(i,q,t){const L=q.live,p=(t*8/S.round+L.seed)%1,g=.5+(L.left?-1:1)*(p*2.1-1.05),m=q.m||(q.m=document.createElement('canvas'));m.width=i.width;m.height=i.height;const y=m.getContext('2d');y.drawImage(i,0,0);y.globalCompositeOperation='destination-in';const r=y.createLinearGradient((g-.46)*m.width,0,(g+.46)*m.width,0);r.addColorStop(0,'#0000');r.addColorStop(.26,'#000');r.addColorStop(.74,'#000');r.addColorStop(1,'#0000');y.fillStyle=r;y.fillRect(0,0,m.width,m.height);x.drawImage(m,(L.left?-1:1)*(p-.5)*q.w*.12,-sin(t*2+L.seed*6)*2,q.w,q.h)}
     function fall(i,q,t){const L=q.live,b=L.box,h=b[3],z=Math.max(1,Math.round(.047/Math.max(.02,h/W)*S.round)),d=(t*z/S.round+L.seed)%1*h,a=sin(t+L.seed*5)*5;x.save();x.beginPath();x.rect(0,0,q.w,q.h);x.clip();x.drawImage(i,a,d,q.w,q.h);x.drawImage(i,a,d-h,q.w,q.h);x.restore()}
-    function draw(p,t){x.setTransform(k,0,0,k,0,0);x.imageSmoothingQuality='high';x.globalAlpha=1;p.u?x.drawImage(p.u,0,0,W,H):x.clearRect(0,0,W,H);
+    function draw(p,t){x.setTransform(k,0,0,k,0,0);x.imageSmoothingEnabled=!S.sharp;x.imageSmoothingQuality='high';x.globalAlpha=1;p.u?x.drawImage(p.u,0,0,W,H):x.clearRect(0,0,W,H);
     let f=t*p.rate,N=p.first;const all=Math.round(S.round*p.rate),wrap=i=>i<N?i:N+(i-N)%all;const a=Math.floor(f),m=p.jerks?0:f-a;
     const v=(q,j)=>{const s=q.t[j];if(!Array.isArray(s))return s;const e=s.length-1,g=i=>s[Math.min(e,wrap(i))],y=g(a);return m&&j!=8?y+(g(a+1)-y)*m:y};
     const T=p.jerks?a/p.rate:t,soft=Math.min(1,T/.9);
-    for(const q of p.parts.map(q=>[v(q,8),q]).sort((a,b)=>a[0]-b[0]).map(e=>e[1])){const l=v(q,6);if(l<.01)continue;x.globalAlpha=Math.min(1,l);x.setTransform(k*v(q,0),k*v(q,1),k*v(q,2),k*v(q,3),k*v(q,4),k*v(q,5));const i=shade(q,v(q,7)),is=q.live&&q.live.is;
-    if(is=='gust')gust(i,q,T);else if(is=='fall')fall(i,q,T);else if(is)strips(i,q,T,soft);else x.drawImage(i,0,0,q.w,q.h)}
+    for(const q of p.parts.map(q=>[v(q,8),q]).sort((a,b)=>a[0]-b[0]).map(e=>e[1])){const l=v(q,6);if(l<.01)continue;if(q.clip){x.save();x.setTransform(k,0,0,k,0,0);x.beginPath();x.rect(...q.clip);x.clip()}x.globalAlpha=Math.min(1,l);x.setTransform(k*v(q,0),k*v(q,1),k*v(q,2),k*v(q,3),k*v(q,4),k*v(q,5));const i=shade(q,v(q,7)),is=q.live&&q.live.is;
+    if(is=='gust')gust(i,q,T);else if(is=='fall')fall(i,q,T);else if(is)strips(i,q,T,soft);else x.drawImage(i,0,0,q.w,q.h);if(q.clip)x.restore()}
     x.setTransform(k,0,0,k,0,0);x.globalAlpha=1;if(p.o)x.drawImage(p.o,0,0,W,H)}
     // What is said, as text; and the music, a quarter as loud while somebody speaks.
     function tell(p,t){const all=p.said||[],s=said&&isOn&&all.find(s=>t>=s[0]&&t<s[1]),e=$('say');e.hidden=!s;if(s&&e.textContent!=s[2])e.textContent=s[2];if(M){const to=p.a&&all.some(s=>t>s[0]-.4&&t<s[1])?.25:1;const now=performance.now();soft+=(to-soft)*(1-Math.exp((then-now)/160));then=now;M.volume=soft}}

@@ -5,6 +5,8 @@ nonisolated struct Brush: Shape {
     var points: [CGPoint], closed = false, smooth = false, width: CGFloat = 2.4
     /// How far the hand strays, in points, and how much larger all of it is shown than it is laid out.
     var wobble: CGFloat = 0, k: CGFloat = 1
+    /// A stick of chalk: as wide everywhere, with round ends.
+    var isChalk = false
     /// Arrows come to a point at both ends; outlines stay visible at their corners.
     var ends: CGFloat = 0.55
     /// Nothing is drawn before this part of the time has passed.
@@ -129,6 +131,7 @@ nonisolated struct Brush: Shape {
         var p = Array(line.prefix(whole + 1))
         if whole + 1 < line.count { let t = last - CGFloat(whole), a = line[whole], b = line[whole + 1]; p.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)) }
         guard p.count > 1 else { return }
+        if isChalk { out.addPath(Path { $0.addLines(p) }.strokedPath(StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))); return }
         var left: [CGPoint] = [], right: [CGPoint] = []
         for i in p.indices {
             let a = p[max(0, i - 1)], b = p[min(p.count - 1, i + 1)], d = max(0.001, hypot(b.x - a.x, b.y - a.y)), t = CGFloat(i) / CGFloat(line.count - 1)
@@ -144,7 +147,9 @@ nonisolated struct Brush: Shape {
 /// An arrow: a shaft that swells in the middle, and two thin strokes for its head.
 struct BrushArrow: View {
     let points: [CGPoint], drawn: Double
-    var smooth = true, width: CGFloat = 3.6, head: CGFloat = 11, until = 1.0, wobble: CGFloat = 0, k: CGFloat = 1
+    var smooth = true, width: CGFloat = 3.6, head: CGFloat = 11, until = 1.0, wobble: CGFloat = 0, k: CGFloat = 1, isChalk = false
+    var colour = Color.primary, specks: ImagePaint?, from = CGPoint.zero
+    private func inked(_ b: Brush) -> some View { Inked(shape: b, colour: colour, specks: specks, from: from) }
     /// When the shaft is done, and one half of the head after the other begins.
     private static let turns = [0.76, 0.88, 1]
     /// From the side to the tip, as one draws them.
@@ -160,9 +165,9 @@ struct BrushArrow: View {
     }
     var body: some View {
         ZStack {
-            Brush(points: points, smooth: smooth && points.count > 2, width: width, wobble: wobble, k: k, ends: 0.3, until: Self.turns[0] * until, drawn: drawn)
+            inked(Brush(points: points, smooth: smooth && points.count > 2, width: width, wobble: wobble, k: k, isChalk: isChalk, ends: 0.3, until: Self.turns[0] * until, drawn: drawn))
             ForEach([0, 1], id: \.self) { i in
-                if let line = Self.side(points, i == 0 ? -1 : 1, head) { Brush(points: line, width: width * 0.7, k: k, ends: 0.6, after: Self.turns[i] * until, until: Self.turns[i + 1] * until, drawn: drawn) }
+                if let line = Self.side(points, i == 0 ? -1 : 1, head) { inked(Brush(points: line, width: width * (isChalk ? 1 : 0.7), k: k, isChalk: isChalk, ends: 0.6, after: Self.turns[i] * until, until: Self.turns[i + 1] * until, drawn: drawn)) }
             }
         }
     }

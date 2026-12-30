@@ -15,11 +15,14 @@ struct BoardView: View {
     @FocusState private var isTyping: Bool
     private var center: BoardCenter { studio.center }
 
-    /// How wide the page is laid out.
-    static func wide(_ room: CGSize) -> CGFloat { min(room.width, room.height / Pad.height) }
+    /// How wide the page is laid out. A painted picture covers all of a display of nearly the same shape, and loses a little at two edges instead of leaving strips.
+    static func wide(_ room: CGSize, isPainted: Bool) -> CGFloat {
+        let fits = min(room.width, room.height / Pad.height), covers = max(room.width, room.height / Pad.height)
+        return isPainted && covers < fits * 1.13 ? covers : fits
+    }
     var body: some View {
         GeometryReader { g in
-            let room = CGSize(width: g.size.width, height: g.size.height - top), page = center.page, width = Self.wide(room), laid = settled > 0 ? settled : width
+            let room = CGSize(width: g.size.width, height: g.size.height - top), page = center.page, width = Self.wide(room, isPainted: page.painted != nil), laid = settled > 0 ? settled : width
             ZStack(alignment: .topLeading) {
                 PaperView(paper: center.paper, style: center.board.style, k: width / Pad.wide).animation(.easeInOut(duration: PageView.fade), value: center.paper)
                 ZStack(alignment: .topLeading) {
@@ -32,11 +35,18 @@ struct BoardView: View {
                 PaintsAhead(studio: studio, width: laid)
                 if !studio.showsLibrary {
                     if page.isEmpty, !center.isBusy, center.hearing == .none, !studio.hand.isOn {
-                        // On every page that is still empty, not only on the first.
-                        Welcome(studio: studio, room: room).position(x: g.size.width / 2, y: top + room.height * 0.42)
-                        if studio.preferences.value.stripOnHover, studio.isReady { SideHints(ink: center.paper.ink, scale: min(1.2, max(0.72, room.width / 1190))).frame(width: g.size.width, height: g.size.height).allowsHitTesting(false) }
+                        // On every page that is still empty, not only on the first. The instructions themselves are things on the page (`GuideLook`).
+                        if page.isGuide {
+                            if !studio.mayListen { Button("Allow the Microphone") { studio.askForMicrophone() }.controlSize(.large).buttonStyle(.borderedProminent).foregroundStyle(center.board.style.isDarkGround ? Shade.chalk.color : center.paper.ink).environment(\.colorScheme, .light).position(x: g.size.width / 2 + (GuideLook.button.x - 0.5) * width, y: top + room.height / 2 + (GuideLook.button.y - Pad.height / 2) * width) }
+                        } else {
+                            Welcome(studio: studio, room: room).position(x: g.size.width / 2, y: top + room.height * 0.42)
+                            let hintInk = center.board.style.isDarkGround ? Shade.chalk.color : center.paper.ink, hintScale = min(1.2, max(0.72, room.width / 1190))
+                            if studio.preferences.value.stripOnHover, studio.isReady { SideHints(ink: hintInk, scale: hintScale).frame(width: g.size.width, height: g.size.height).allowsHitTesting(false) }
+                            if studio.isReady { BarHint(ink: hintInk, scale: hintScale).frame(width: g.size.width, height: g.size.height).allowsHitTesting(false) }
+                        }
                     }
                     footer.frame(width: g.size.width, height: g.size.height, alignment: .bottom)
+                    StyleAnchor(studio: studio).position(x: studio.styleButton > 0 ? studio.styleButton : g.size.width / 2, y: g.size.height - 6)
                     PageStrip(studio: studio, top: top).frame(height: g.size.height)
                     LayerStrip(studio: studio, top: top).frame(width: g.size.width, height: g.size.height, alignment: .trailing)
                 } else {
@@ -48,6 +58,7 @@ struct BoardView: View {
                 status.padding(.top, top + (studio.showsLibrary ? 70 : 14)).padding(.trailing, 18).frame(width: g.size.width, alignment: .trailing)
                 if isDropped { RoundedRectangle(cornerRadius: 18).strokeBorder(.blue, lineWidth: 5).padding(8).allowsHitTesting(false) }
             }
+            .coordinateSpace(.named(StyleAnchor.space))
             .animation(.easeInOut(duration: 0.5), value: lightsUp)
             .task(id: width) {
                 if settled > 0, settled != width { try? await Task.sleep(for: .milliseconds(180)) }
@@ -57,15 +68,20 @@ struct BoardView: View {
         .animation(.easeInOut(duration: 0.25), value: studio.showsLibrary)
         .environment(\.pen, pen)
         // Only looked at, so that nothing lies between the pointer and the page.
-        .onContinuousHover(coordinateSpace: .local) { p in if case .active(let at) = p { let near = at.y > height - (showsBar ? 150 : 34); if near != isNear { isNear = near } } else if isNear { isNear = false } }
+        .onContinuousHover(coordinateSpace: .local) { p in if case .active(let at) = p { let near = Self.brings(at.y, height: height, isShown: showsBar); if near != isNear { isNear = near } } else if isNear { isNear = false } }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: studio.wantsField) { isTyping = true }
+        // The instructions on an empty page go by the keys that are set, and come back when the chalk is put away and nothing came of it.
+        .onChange(of: GuideKey(readiness: "\(studio.account.readiness)", keys: studio.preferences.value.talkKeys, showsKeys: studio.preferences.value.talksWithKeys, opensAtEdges: studio.preferences.value.stripOnHover, isDrawnOn: studio.hand.isOn, font: Handwriting.shared.english, size: Handwriting.shared.englishSize)) { center.updateDemo() }
+        // Not every style is drawn on by hand.
+        .onChange(of: center.board.style) { studio.applyVisible() }
         .onChange(of: center.board.title, initial: true) { _, t in studio.window?.title = t.isEmpty ? "chalkbrd" : t }
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropped) { drop($0) }
         .alert("Send photos to ChatGPT?", isPresented: Binding { studio.asksToShare != nil } set: { if !$0, studio.asksToShare != nil { studio.share(false) } }) {
             Button("Put It on the Page") { studio.share(true) }
             Button("Cancel", role: .cancel) { studio.share(false) }
         } message: { Text("A photo on a page is sent to ChatGPT with what you ask about that page, so that it can draw after it. It is kept in this board on your Mac.") }
+        .sheet(isPresented: Binding { studio.asksForLook != nil } set: { if !$0 { studio.asksForLook = nil } }) { LookSheet(studio: studio) }
         .ignoresSafeArea()
     }
 
@@ -78,18 +94,23 @@ struct BoardView: View {
             if !text.isEmpty { Caption(text: text, isHeard: isHeard, scale: studio.preferences.value.captionScale).transition(.opacity) }
             VStack(spacing: 10) {
                 // Also while somebody draws, when the bar itself is away: then in its place.
-                let showsModes = showsBar || studio.hand.isOn && !studio.hand.isHidden
-                ModeBar(studio: studio).offset(y: showsBar ? 0 : showsModes ? 50 : 90).opacity(showsModes ? 1 : 0)
+                let takesHand = center.board.style.takesHand, showsModes = takesHand && (showsBar || studio.hand.isOn && !studio.hand.isHidden)
+                if takesHand { ModeBar(studio: studio).offset(y: showsBar ? 0 : showsModes ? 50 : 90).opacity(showsModes ? 1 : 0) }
                 CommandBar(studio: studio, isTyping: $isTyping)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { studio.hand.bar = $0 }
                     .onChange(of: showsBar, initial: true) { studio.hand.showsBar = showsBar }
                     .offset(y: showsBar ? 0 : 90).opacity(showsBar ? 1 : 0)
-            }.onHover { isAtBar = $0 }
+            }.onHover { isAtBar = $0 && showsBar }
         }
         .padding(.bottom, 16)
         .animation(.spring(duration: 0.32), value: showsBar).animation(.spring(duration: 0.32), value: studio.hand.isOn)
     }
-    private var showsBar: Bool { !studio.preferences.value.hidesBar || isAtBar || isNear || isTyping || NSWorkspace.shared.isVoiceOverEnabled || !studio.command.isEmpty || center.problem != nil || studio.earProblem != nil || studio.store.problem != nil || center.board.isEmpty || Launch.showsBar }
+    /// How far from the lower edge the pointer brings the bar. Once it is there it stays for as long as one is at it: the bar and the choice above it reach higher.
+    static let edge = 0.04
+    static func brings(_ y: Double, height: Double, isShown: Bool) -> Bool { y > height - (isShown ? 150 : height * edge) }
+    /// Never while a style is chosen: it would only be in the way.
+    private var showsBar: Bool { !studio.picksStyle && wantsBar }
+    private var wantsBar: Bool { !studio.preferences.value.hidesBar || isAtBar || isNear || isTyping || NSWorkspace.shared.isVoiceOverEnabled || !studio.command.isEmpty || center.problem != nil || studio.earProblem != nil || studio.store.problem != nil || center.board.isEmpty || Launch.showsBar }
 
     @ViewBuilder private var status: some View {
         VStack(alignment: .trailing, spacing: 8) {
@@ -106,6 +127,7 @@ struct BoardView: View {
             case .finishing: Pill(text: "Writing down what you said", symbol: "text.bubble", color: .blue)
             }
             if center.isLost { Pill(text: "Connection lost, trying again", symbol: "wifi.exclamationmark", color: .orange) }
+            else if let r = center.reading { Pill(text: center.board.style == .painted ? "Painting" + (r > 0 && !center.showsPicture ? ", \(Int(r * 100)) %" : "") : !center.showsPicture ? "One last look at the whole" : r < 0.15 ? "Looking closely at the picture" : "Bringing it to life, \(Int(r * 100)) %", symbol: "sparkles", color: .blue, pulses: true) }
             else if center.work == .thinking, center.drawing == nil { Pill(text: "Thinking", symbol: "pencil.and.scribble", color: .blue, pulses: true) }
             if !center.jobs.isEmpty { Pill(text: center.jobs.count == 1 ? "Working on what you showed" : "Working on \(center.jobs.count) things at once", symbol: "hand.draw", color: .blue, pulses: true) }
             if center.isReading { Pill(text: "Reading aloud", symbol: "speaker.wave.2.fill", color: .blue) }
@@ -132,8 +154,13 @@ private struct PageLayer: View {
         ZStack(alignment: .topLeading) {
             PageView(center: studio.center, page: isGone ? page : studio.center.seen(page), style: style, width: width, isGone: isGone, photo: studio.photo, pictures: studio.thumbs).allowsHitTesting(false)
             LayerHandles(studio: studio, width: width)
-            if !isGone { InkLayer(studio: studio, page: page, paper: studio.center.paper, width: width).allowsHitTesting(false) }
-        }.frame(width: width, height: width * Pad.height, alignment: .topLeading)
+            if !isGone { InkLayer(studio: studio, page: page, paper: style.ground(studio.center.paper), width: width).allowsHitTesting(false) }
+            // The picture itself, until all its parts are there: then it is they that are seen, and move.
+            if !isGone, studio.center.showsPicture, let like = studio.center.board.likeness, page.id == studio.center.board.pages.first?.id, let image = studio.photo(like.photo) {
+                let r = Likeness.place(width: like.width, height: like.height)
+                Rectangle().fill(Shade(252, 250, 244).color).overlay(alignment: .topLeading) { Image(nsImage: image).resizable().interpolation(.high).frame(width: r.width * width, height: r.height * width).offset(x: r.minX * width, y: r.minY * width) }.transition(.opacity).allowsHitTesting(false)
+            }
+        }.frame(width: width, height: width * Pad.height, alignment: .topLeading).animation(.easeInOut(duration: 0.9), value: studio.center.showsPicture)
     }
 }
 
@@ -158,14 +185,16 @@ private struct Caption: View {
 /// On a board with nothing on it: how to talk to it.
 private struct Welcome: View {
     let studio: Studio, room: CGSize
-    /// All of the guide is seen in a small window as well.
-    private var scale: CGFloat { min(1.25, room.width * 0.95 / Guide.size.width, room.height * (studio.mayListen ? 0.77 : 0.63) / Guide.size.height) }
     var body: some View {
-        let ink = studio.center.paper.ink, keys = studio.preferences.value.talkKeys, hand = Handwriting.shared
+        let ink = studio.center.board.style.isDarkGround ? Shade.chalk.color : studio.center.paper.ink, keys = studio.preferences.value.talkKeys, hand = Handwriting.shared
         VStack(spacing: 14) {
             switch studio.account.readiness {
             case .ready, .connecting:
-                Guide(style: studio.center.board.style, paper: studio.center.paper, ink: ink, keys: keys, showsKeys: studio.preferences.value.talksWithKeys).scaleEffect(scale).frame(width: Guide.size.width * scale, height: Guide.size.height * scale)
+                if studio.center.board.style == .painted {
+                    hand.text("What shall we paint?", 46)
+                    hand.text(studio.center.awaits != nil ? "Say who it is about and what happens, or add a photo." : "Say what happens next.", 25)
+                    if studio.preferences.value.talksWithKeys { hand.text("Hold \(keys.spoken) and say it.", 25) }
+                }
                 if !studio.mayListen { Button("Allow the Microphone") { studio.askForMicrophone() }.controlSize(.large).buttonStyle(.borderedProminent) }
             default:
                 hand.text(studio.account.title, 40)
@@ -189,6 +218,8 @@ struct SignInButtons: View {
         }.controlSize(.large)
     }
 }
+
+private struct GuideKey: Equatable { var readiness: String, keys: KeyHold, showsKeys: Bool, opensAtEdges: Bool, isDrawnOn: Bool, font: String, size: Double }
 
 extension EnvironmentValues {
     /// The window is just being resized. What moves is a view of AppKit, which is not made larger with the rest: the page itself is seen meanwhile.

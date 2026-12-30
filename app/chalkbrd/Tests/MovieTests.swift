@@ -92,16 +92,6 @@ private typealias K = BoardKit
         #expect(fox.count == 9 && fox[0] is NSNumber && (fox[4] as? [Double]).map { $0.last! - $0[0] > 300 } == true)
         #expect(html.utf8.count < 400_000)
     }
-    /// A photo has no transparency, and is seen in a browser.
-    @Test func aPhotoIsSeenInALivingPage() throws {
-        let plain = try #require(CGContext(data: nil, width: 320, height: 180, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        plain.setFillColor(CGColor(srgbRed: 0.4, green: 0.7, blue: 0.9, alpha: 1)); plain.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
-        let whole = try #require(plain.makeImage()), text = try #require(LivingPage.packed(whole, isOpaque: false)), data = try #require(Data(base64Encoded: String(text.split(separator: ",")[1]))), back = try #require(Picture.image(from: data))
-        var dot = [UInt8](repeating: 0, count: 4)
-        let c = CGContext(data: &dot, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        c?.draw(back, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        #expect(dot[3] > 250 && dot[2] > 150)
-    }
     @Test func whatIsStoppedLeavesNothing() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "movie-\(UUID().uuidString)"), url = folder.appending(path: "a.mp4"), board = story
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

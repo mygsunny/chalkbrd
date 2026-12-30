@@ -59,9 +59,20 @@ struct Preferences: Codable, Equatable {
     var chalkSpecks = 0.5
     /// How far the lines of the wobbly style stray, from not at all to far.
     var wobble = 0.5
+    /// The title in the corner of the page that is open. Small pictures, PDF and movies always have it.
+    var showsTitles = true
+    /// The name above a picked thing grows with it, from the one to the other, in points.
+    var nameLeast = 25.0, nameSize = 44.0
+    /// How strongly the blue frame, its round handles and the dots at hands and feet are seen over the drawing.
+    var handleStrength = 0.35
+    static let handleStrengths = 0.1...1.0
+    /// They are drawn with the pen of the board, in chalk on a chalk board and in clay on one of clay.
+    var handlesInStyle = false
     static let captionScales = 0.6...2.0
     /// How new boards are drawn.
-    var drawingStyle = DrawingStyle.finePen
+    var drawingStyle = DrawingStyle.chalk
+    /// Chalk became the style of new boards in 2.13; who still had the fine pen, which was it before, gets it once.
+    var beginsInChalk = true
     /// Alpha: characters that are there act out what is told, and a page moves by itself while it is looked at.
     var animates = true, livesOn = true
     /// Alpha: arms and legs swing. Otherwise everybody glides calmly, as they were drawn.
@@ -110,6 +121,8 @@ struct Preferences: Codable, Equatable {
     /// How wide the rainbow at the edge of the window is while the first thing is said: 0 none.
     var edgeGlow = 1.0
     var handMode = HandMode.reference
+    /// The chalk that was used last.
+    var lastInk = HandInk.blue
 
     // The chalk
     var marker = true
@@ -138,6 +151,7 @@ struct Preferences: Codable, Equatable {
             trial[key] = value
             if let data = try? JSONSerialization.data(withJSONObject: trial), let read = try? JSONDecoder().decode(Preferences.self, from: data) { (merged, self) = (trial, read) }
         }
+        if values["beginsInChalk"] == nil, drawingStyle == .finePen { drawingStyle = .chalk }
         // Encoding leaves nil out, so a shortcut the user removed is told apart from one never set.
         if values["hotKey"] == nil { hotKey = nil }
         speechRate = min(4, max(1, (speechRate * 4).rounded() / 4))

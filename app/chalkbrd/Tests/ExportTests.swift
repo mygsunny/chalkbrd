@@ -90,11 +90,12 @@ struct ExportTests {
         var page = onePage([shape(.red)])
         let first = try #require(thumbs.image(page, .finePen) { _ in nil })
         #expect(first.size == NSSize(width: 176, height: 110))
-        #expect(thumbs.isFresh(page, .finePen) && !thumbs.isFresh(page, .pencil))
+        #expect(thumbs.isFresh(page, .finePen) && !thumbs.isFresh(page, .chalk))
         #expect(thumbs.image(page, .finePen) { _ in nil } === first)
         let changes: [(String, (inout BoardPage) -> Void)] = [
             ("a stroke more", { $0.steps[0].sketch.append(shape(.blue)) }), ("a step more", { $0.steps.append(Step(id: 2)) }), ("a title", { $0.title = "New" }),
             ("a photo", { $0.photos.append(Photo(box: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2))) }), ("a photo moved", { $0.photos[0].box.origin.y = 0.3 }),
+            ("a scene", { $0.tiles = [Tile(id: 1, [1, 1, 1, 1])!] }), ("a larger scene", { $0.tiles = [Tile(id: 1, [1, 1, 2, 1])!] }), ("a scene at night", { $0.tiles![0].paper = .night }),
         ]
         for (name, change) in changes {
             let old = page

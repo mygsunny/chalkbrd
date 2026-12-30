@@ -14,8 +14,8 @@ enum Picture {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
     /// Small enough to send quickly, large enough to read.
-    @concurrent static func jpeg(_ image: CGImage) async -> Data? {
-        let k = min(1, (1.6e6 / Double(image.width * image.height)).squareRoot(), 6000 / Double(max(image.width, image.height))), w = max(1, Int(Double(image.width) * k)), h = max(1, Int(Double(image.height) * k))
+    @concurrent static func jpeg(_ image: CGImage, area: Double = 1.6e6) async -> Data? {
+        let k = min(1, (area / Double(image.width * image.height)).squareRoot(), 6000 / Double(max(image.width, image.height))), w = max(1, Int(Double(image.width) * k)), h = max(1, Int(Double(image.height) * k))
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         c.setFillColor(CGColor(gray: 1, alpha: 1))
         c.fill(CGRect(x: 0, y: 0, width: w, height: h))

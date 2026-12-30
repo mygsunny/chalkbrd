@@ -38,12 +38,22 @@ struct BoardPageTests {
         for n in 1...25 { #expect(told.contains("STEP \(n) \"thing \(n - 1)\"")) }
         #expect(told.contains("more lines"))
     }
-    @Test func tellsNightAndPhotos() {
+    @Test func tellsNightPhotosAndTheTilesThatAreFree() {
         var night = BoardPage(steps: [K.step(1, "", [PadItem(paper: .night)])])
         #expect(night.told(1).contains("on NIGHT paper"))
         night.photos = [Photo(box: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.2), words: String(repeating: "w", count: 900))]
         #expect(night.short(2).contains("REFERENCE PHOTO in [100,200,400,400]"))
         #expect(night.short(2).count < 500)
+        var story = BoardPage()
+        story.tiles = [K.tile(1, [1, 1, 2, 1]), K.tile(2, [1, 2, 1, 1])]
+        story.tiles![1].paper = .night
+        let told = story.told(1)
+        #expect(told.contains("TILE 1 takes [1, 1, 2, 1]"))
+        #expect(told.contains("TILE 2 (NIGHT) takes"))
+        let free = told.components(separatedBy: " FREE: ")[1]
+        #expect(["[3,1]", "[2,2]", "[3,2]"].allSatisfy(free.contains) && !free.contains("[1,1]") && !free.contains("[1,2]"))
+        story.tiles = [K.tile(1, [1, 1, 3, 2])]
+        #expect(story.told(1).contains("FREE: none"))
     }
     @Test func runsOfNumbersAreWrittenShort() { #expect(BoardPage.ranges([20, 4, 5, 6, 9, 10]) == "#4-#6, #9-#10, #20") }
 
@@ -94,7 +104,7 @@ struct BoardPageTests {
         #expect(page.changed(K.stroke(#"{"k":"move","steps":[],"items":[0],"by":[50,0]}"#), known: 1).first?.erases == [0, 1])
     }
 
-    // MARK: Carried
+    // MARK: Carried and laid
 
     @Test func whatIsCarriedStaysOnThePageAndForgetsItsOldPlace() {
         var page = castle
@@ -108,5 +118,47 @@ struct BoardPageTests {
             for item in page.carried([1, 2], by: by, scale: k) { #expect(CGRect(x: 0, y: 0, width: 1, height: Pad.height).insetBy(dx: -0.0001, dy: -0.0001).contains(item.bounds)) }
         }
         #expect(page.carried([0, 9, -1], by: .zero, scale: 1).isEmpty)
+    }
+    @Test func aSceneGrowsWithItsTileAndReachesItsEdges() {
+        let old = Tile.box(1, 1), sky = PadItem(shape: .box(old, round: false), text: "", color: .blue, isQuiet: false), boy = K.box(150, 200, 200, 250)
+        var page = BoardPage(steps: [K.step(1, "sky", [sky], tile: 1), K.step(2, "boy", [boy], tile: 1), K.step(3, "other", [K.box(700, 200, 750, 250)], tile: 2)])
+        page.tiles = [K.tile(1, [1, 1, 2, 2]), K.tile(2, [3, 1, 1, 1])]
+        let new = page.laid(page.tiles![0], from: old)
+        #expect(new.first?.erases == [0, 1])
+        #expect(K.near(new[1].bounds, Tile.box(1, 1, 2, 2)))
+        let k = min(Tile.box(1, 1, 2, 2).width / old.width, Tile.box(1, 1, 2, 2).height / old.height)
+        #expect(abs(new[2].bounds.width - 0.05 * k) < 0.0001 && abs(new[2].bounds.height - 0.05 * k) < 0.0001)
+        #expect(new[2].grown == k && new[2].replaces == 1)
+        #expect(page.laid(K.tile(5, [1, 1, 1, 1]), from: old).isEmpty)
+    }
+    /// A thing recoloured by a step of another scene still belongs to the scene that drew it.
+    @Test func whatAnotherSceneRecolouredStillGoesWithItsOwn() {
+        var page = BoardPage(steps: [K.step(1, "boy", [K.box(400, 200, 450, 250)], tile: 2), K.step(2, "dog", [K.box(100, 200, 150, 250)], tile: 1)])
+        page.tiles = [K.tile(1, [1, 1, 1, 1]), K.tile(2, [2, 1, 1, 1])]
+        page.steps.append(K.step(3, "", page.changed(K.stroke(#"{"k":"recolor","steps":[1,2],"items":[],"color":"red"}"#), known: 2), tile: 1))
+        let boy = page.lines[0]
+        #expect(page.laid(K.tile(2, [2, 1, 2, 2]), from: Tile.box(2, 1)).first?.erases == boy)
+    }
+
+    // MARK: Paper of a scene
+
+    @Test func nightHoldsOnlyInItsTile() {
+        var page = BoardPage(steps: [K.step(7, "a", [K.box(50, 100, 90, 140)], tile: 1), K.step(8, "b", [K.box(400, 100, 450, 140)], tile: 2), K.step(9, "c", [K.box(700, 100, 750, 140)])])
+        page.tiles = [K.tile(1, [1, 1, 1, 1]), K.tile(2, [2, 1, 1, 1])]
+        page.tiles![1].paper = .night
+        #expect(page.papers(.finePen) == [8: .night])
+        #expect(page.papers(.blackboard).isEmpty)
+        #expect(page.paper == .light)
+    }
+    @Test func onlyWhatRunsALittleOverTheEdgeIsCut() {
+        var page = BoardPage()
+        page.tiles = [K.tile(1, [2, 1, 1, 1])]
+        let b = page.tiles![0].box
+        func item(_ over: Double) -> PadItem { PadItem(shape: .box(b.insetBy(dx: -over, dy: -over), round: false), text: "", color: .blue, isQuiet: false) }
+        #expect(page.cut(item(0.02), tile: 1) == b)
+        #expect(page.cut(item(0.1), tile: 1) == nil)
+        #expect(page.cut(item(-0.05), tile: 1) == nil)
+        #expect(page.cut(item(0.02), tile: 2) == nil && page.cut(item(0.02), tile: nil) == nil)
+        #expect(page.cut(K.line([350, 100, 700, 120]), tile: 1) == nil)
     }
 }

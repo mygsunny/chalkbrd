@@ -124,7 +124,7 @@ private typealias K = BoardKit
         #expect(!plain.contains("\"k\":\"act\"") && !plain.contains("JOINTS") && moves.contains("\"k\":\"act\"") && !moves.contains("\"k\":\"live\"") && lives.contains("\"k\":\"live\"") && !lives.contains("\"k\":\"act\""))
         for v in Deed.Verb.allCases { #expect(moves.contains(v.rawValue)) }
         for v in Alive.allCases { #expect(lives.contains("\"\(v.rawValue)\"")) }
-        for s in [BoardPrompt.schema(.finePen, moves: true, lives: true), BoardPrompt.schema(.detailed, moves: true)] { #expect((try? JSONSerialization.jsonObject(with: Data(s.utf8))) != nil) }
+        for s in [BoardPrompt.schema(.finePen, moves: true, lives: true), BoardPrompt.schema(.oil, storyboard: true, moves: true)] { #expect((try? JSONSerialization.jsonObject(with: Data(s.utf8))) != nil) }
         #expect(!BoardPrompt.schema(.finePen).contains("joints"))
     }
     @Test func aStageIsBuiltOnlyWhenSomethingMoves() async throws {
@@ -135,5 +135,9 @@ private typealias K = BoardKit
         #expect(stage.children.count == 3)
         stage.still(at: 0); let low = stage.children[1].position.y
         #expect((0..<30).contains { stage.still(at: 1 + Double($0) / 20); return stage.children[1].position.y > low + 4 })
+        // On the grid of small squares nothing is ever between two of them.
+        let small = try #require(await StageScene.make(page, film: nil, isLive: true, style: .pixel, width: 600, scale: 1) { _ in nil })
+        let home = { small.still(at: 0); return small.children[1].position.y }()
+        for i in 0..<40 { small.still(at: Double(i) / 10); let d = (small.children[1].position.y - home) / 3; #expect(abs(d - d.rounded()) < 0.001) }
     }
 }

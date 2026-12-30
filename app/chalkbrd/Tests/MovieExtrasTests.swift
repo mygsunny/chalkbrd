@@ -111,13 +111,13 @@ private typealias K = BoardKit
             #expect(card.ground(page(), style, size) { _ in nil } != nil)
             // Plain letters at the lower left, white, or dark on light paper: no outline in another colour around them.
             let dots = xs.flatMap { x in (0..<240).compactMap { y in rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) } }.filter { $0.alphaComponent > 0.97 }
-            #expect(!dots.isEmpty && dots.allSatisfy { d in let isPale = !(style.paper ?? .light).isDark, v = [d.redComponent, d.greenComponent, d.blueComponent]; return isPale || v.min()! > 0.9 }
-                && ((style.paper ?? .light).isDark || dots.filter { $0.redComponent < 0.2 }.count > 200) && xs.first! < 40, "\(style)")
+            #expect(!dots.isEmpty && dots.allSatisfy { d in let isPale = CardGround.isPale(style, style.paper ?? .light), v = [d.redComponent, d.greenComponent, d.blueComponent]; return isPale || v.min()! > 0.9 }
+                && (!CardGround.isPale(style, style.paper ?? .light) || dots.filter { $0.redComponent < 0.2 }.count > 200) && xs.first! < 40, "\(style)")
         }
     }
     /// Chinese handwriting with its high lines covered the faces: two lines stand close together, low on the page.
     @Test func aChineseTitleStandsLowAndClose() throws {
-        let lines = MovieCard(kind: .title, text: "风筝和小乌鸦的春天").lines(page(), .blackboard, CGSize(width: 384, height: 240))
+        let lines = MovieCard(kind: .title, text: "风筝和小乌鸦的春天").lines(page(), .painted, CGSize(width: 384, height: 240))
         func rows(_ i: CGImage) -> [Int] { let r = NSBitmapImageRep(cgImage: i); return (0..<240).filter { y in stride(from: 0, to: 384, by: 2).contains { (r.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.6 } } }
         #expect(lines.count == 2)
         let one = rows(lines[0]), two = rows(lines[1])

@@ -5,6 +5,52 @@ private typealias K = BoardKit
 
 /// What the second review found, and what was built because of it.
 @Suite struct SecondReviewTests {
+    private func story(_ tiles: [[Int]]) -> BoardPage {
+        var page = BoardPage()
+        page.tiles = tiles.enumerated().map { K.tile($0.offset + 1, $0.element) }
+        page.steps = page.tiles!.map { t in K.step(t.id, "scene \(t.id)", [K.box(t.box.minX * 1000 + 50, t.box.minY * 1000 + 50, t.box.minX * 1000 + 150, t.box.minY * 1000 + 150, .red)], tile: t.id) }
+        return page
+    }
+    private func box(_ page: BoardPage, tile: Int) -> CGRect { let l = page.lines, i = page.items; return page.steps.indices.filter { page.steps[$0].tile == tile }.flatMap { l[$0] }.map { i[$0].bounds }.reduce(.null) { $0.union($1) } }
+
+    @Test func aSceneGrowsAndTheOthersMakeRoom() {
+        let out = K.feed(K.answer(K.mark(page: 1, tile: 1, at: [1, 1, 2, 2])), to: K.board(story([[1, 1, 1, 1], [2, 1, 1, 1], [1, 2, 1, 1]])), chunk: 5).board
+        #expect(out.pages.count == 1)
+        let page = out.pages[0], tiles = page.tiles!
+        #expect(tiles.first { $0.id == 1 }?.at == [1, 1, 2, 2])
+        #expect(tiles.reduce(0) { $0 + $1.cells.count } == Set(tiles.flatMap(\.cells)).count, "no two on one tile")
+        for t in tiles { #expect(t.box.insetBy(dx: -0.001, dy: -0.001).contains(box(page, tile: t.id)), "scene \(t.id) lies on its tile") }
+        #expect(box(page, tile: 1).width > 0.15)
+    }
+    @Test func aSceneWithoutRoomGoesOnLargeOnTheNextPage() {
+        let all = [[1, 1, 1, 1], [2, 1, 1, 1], [3, 1, 1, 1], [1, 2, 1, 1], [2, 2, 1, 1], [3, 2, 1, 1]]
+        let before = story(all), out = K.feed(K.answer(K.mark(page: 1, tile: 3, at: [1, 1, 3, 2], name: "star", K.b(500, 300, 540, 340, "yellow"))), to: K.board(before), chunk: 5).board
+        #expect(out.pages.count == 2 && out.pages[0] == before)
+        #expect(out.pages[1].tiles?.map(\.at) == [[1, 1, 3, 2]])
+        #expect(out.pages[1].steps.map(\.name) == ["scene 3", "star"])
+        #expect(out.pages[1].steps[0].sketch[0].bounds.width > 0.2)
+    }
+    @Test func aSceneThatIsWipedOffLeavesItsTileFree() {
+        let out = K.feed(K.answer(K.mark(page: 1, #"{"k":"erase","steps":[2],"items":[]}"#)), to: K.board(story([[1, 1, 1, 1], [2, 1, 1, 1]]))).board
+        #expect(out.pages[0].tiles?.map(\.id) == [1])
+        #expect(out.pages[0].told(1).contains("[2,1] in"))
+    }
+    @Test func aRedoneSceneDoesNotLieOnANewOne() {
+        var history = History(), board = K.board(story([[1, 1, 1, 1]]))
+        history.note(board, group: 1)
+        board = K.feed(K.answer(K.mark(page: 1, tile: 2, at: [2, 1, 1, 1], name: "old", K.b(400, 150, 500, 250))), to: board).board
+        board = history.undo(board)!
+        history.note(board, group: 2, clears: false)
+        board = K.feed(K.answer(K.mark(page: 1, tile: 2, at: [2, 1, 1, 1], name: "new", K.b(410, 160, 510, 260))), to: board).board
+        // Its number on the board is never given twice; here it is made different by hand.
+        board.pages[0].steps[1].id = 50
+        board = history.redo(board, group: 3)!
+        let page = board.pages[0], old = page.steps.first { $0.name == "old" }, new = page.steps.first { $0.name == "new" }
+        #expect(old?.tile != new?.tile && old != nil && new != nil)
+        #expect(page.tiles?.count == 3)
+        let place = page.tiles!.first { $0.id == old!.tile }!.box, drawn = box(page, tile: old!.tile!)
+        #expect(place.contains(drawn))
+    }
     @Test func aPhotoCanBeShownAgainOnALaterPage() {
         var first = BoardPage()
         first.photos = [Photo(box: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.4), words: "secret")]

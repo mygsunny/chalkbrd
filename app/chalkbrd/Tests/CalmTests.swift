@@ -7,7 +7,7 @@ private typealias K = BoardKit
 /// The calm way: nothing is ever out of place, whatever is asked for and whoever does it.
 @Suite struct CalmTests {
     private static func part(_ i: PadItem, _ kind: Limb.Kind, _ n: Int, _ x: Double, _ y: Double) -> PadItem { var i = i; i.limb = Limb(kind: kind, number: n, pivot: CGPoint(x: x / 1000, y: y / 1000)); return i }
-    enum Build: String, CaseIterable { case thin, front, dog, plain, tall, loose }
+    enum Build: String, CaseIterable { case thin, front, dog, plain, tall, pixel, loose }
     /// 1 who does it, 2 chair, 3 table, 4 soup, 5 spoon, 6 scarf, 7 friend, 8 sofa, 9 cup.
     static func room(_ b: Build) -> BoardPage {
         var p = DoingTests.room(b == .front ? .front : .right, legs: b == .tall ? 150 : 60)
@@ -24,7 +24,7 @@ private typealias K = BoardKit
     }
     private static func d(_ v: Deed.Verb, _ at: Double, _ lasts: Double, who: [Int] = [1, 6], to: CGPoint? = nil, with: Int? = nil) -> Deed { Deed(verb: v, who: who, at: at, lasts: lasts, to: to, with: with) }
     private func d(_ v: Deed.Verb, _ at: Double, _ lasts: Double, who: [Int] = [1, 6], to: CGPoint? = nil, with: Int? = nil) -> Deed { Self.d(v, at, lasts, who: who, to: to, with: with) }
-    private func film(_ p: BoardPage, _ acts: [Deed]) -> Choreography { Choreography(actors: p.cast(acts).people, acts: acts) }
+    private func film(_ p: BoardPage, _ acts: [Deed], turns: Bool = true) -> Choreography { Choreography(actors: p.cast(acts).people, acts: acts, turns: turns) }
     /// All verbs, one after the other, in three films.
     static let films: [[Deed]] = [
         [d(.enter, 0, 3), d(.take, 3, 2, with: 2), d(.walk, 5, 3, to: CGPoint(x: 0.4, y: 0.55)), d(.put, 8, 1.5, to: CGPoint(x: 0.5, y: 0.55), with: 2), d(.sit, 9.5, 1.5, with: 2), d(.take, 11, 1.5, with: 5), d(.eat, 12.5, 4.8, with: 4), d(.put, 17.3, 1.5, with: 5), d(.eat, 18.8, 3.2, with: 9), d(.look, 22, 1, to: CGPoint(x: 0.9, y: 0.05)), d(.reach, 23, 1.5, with: 9), d(.nod, 24.5, 1.5), d(.stand, 26, 1.5), d(.walk, 27.5, 3, with: 7), d(.hug, 30.5, 3, with: 7), d(.leave, 34, 4)],
@@ -35,7 +35,7 @@ private typealias K = BoardKit
 
     /// Thirty times a second: nothing is stretched, nothing turns more than it may, nothing leaves its place, and nobody leaps.
     @Test(arguments: Build.allCases, [0, 1, 2]) func nothingIsEverOutOfPlace(build: Build, n: Int) {
-        let page = Self.room(build), acts = Self.films[n], c = film(page, acts), ends = Int((acts.map(\.ends).max()! + 0.5) * 30)
+        let page = Self.room(build), acts = Self.films[n], c = film(page, acts, turns: build != .pixel), ends = Int((acts.map(\.ends).max()! + 0.5) * 30)
         var last: [Int: Pose] = [:], worst = 0.0, faults: [String] = []
         for i in 0...ends {
             let t = Double(i) / 30, all = c.poses(at: t)
@@ -47,7 +47,7 @@ private typealias K = BoardKit
                     let b = p.bend(l), pivot = b.on(l.pivot, l.pivot)
                     if b.wide != 1 || b.high != 1 { faults.append("\(l.kind) is stretched at \(t)") }
                     if abs(b.turn) > Calm.most(l.kind) + 1e-9 { faults.append("\(l.kind) turns \(b.turn) at \(t)") }
-                    if b.turn != 0, !a.sound.contains(l) { faults.append("\(l.kind) turns and is not fixed, at \(t)") }
+                    if b.turn != 0, !a.sound.contains(l) || build == .pixel { faults.append("\(l.kind) turns and is not fixed, at \(t)") }
                     // Only up behind the body, and still on it.
                     if b.by != .zero, l.kind != .leg || pivot.x != l.pivot.x || pivot.y < a.middle.minY || pivot.y > l.pivot.y { faults.append("\(l.kind) is off the body at \(t)") }
                 }
@@ -87,7 +87,7 @@ private typealias K = BoardKit
         for b in Build.allCases {
             var page = Self.room(b)
             let top = page.actors[3]!.seat!.y
-            page.play([d(.jump, 0, 2.5, with: 3)])
+            page.play([d(.jump, 0, 2.5, with: 3)], turns: b != .pixel)
             let box = page.layers.first { $0.name == "man" }!.box, table = page.layers.first { $0.name == "table" }!.box, ids = page.layers.map(\.id)
             #expect(box.maxY >= top - 0.001 && box.maxY < top + 0.031 && box.midX > table.minX && box.midX < table.maxX, "\(b) \(box) \(top)")
             #expect(ids.firstIndex(of: .step(1))! > ids.firstIndex(of: .step(3))!, "before the table")
@@ -126,8 +126,8 @@ private typealias K = BoardKit
         // Those who leave are gone, so the last of the first film is left out.
         let acts = Self.films[n].filter { $0.verb != .leave }
         var page = Self.room(build)
-        page.play(acts)
-        let f = try #require(page.film), before = try #require(page.beforeFilm), cast = before.cast(f.acts), c = Choreography(actors: cast.people, acts: f.acts, calm: f.calm), all = c.poses(at: .infinity)
+        page.play(acts, turns: build != .pixel)
+        let f = try #require(page.film), before = try #require(page.beforeFilm), cast = before.cast(f.acts), c = Choreography(actors: cast.people, acts: f.acts, turns: build != .pixel, calm: f.calm), all = c.poses(at: .infinity)
         #expect(f.isCalm == true)
         for id in [1, 2, 5, 7] {
             let p = all[id]!, a = c.actors[id]!, was = cast.page.steps.first { $0.id == id }!, now = page.steps.first { $0.id == id }!
@@ -161,12 +161,12 @@ private typealias K = BoardKit
         page = try JSONDecoder().decode(BoardPage.self, from: Data(text.utf8))
         #expect(page.film!.calm)
         var other = page
-        page.renew()
+        page.renew(turns: true)
         #expect(page.film?.isCalm == true && page.steps != other.steps && page.steps.first { $0.id == 1 }!.isSeated)
         // Not when something was changed by hand since.
         other.transform(.step(1), by: CGPoint(x: 0.05, y: 0), scale: 1)
         let kept = other
-        other.renew()
+        other.renew(turns: true)
         #expect(other == kept)
     }
     @Test func theStageShowsItTheSameWay() async throws {
@@ -177,12 +177,20 @@ private typealias K = BoardKit
             let arms = zip(stage.owners, stage.places(at: 1.4)).filter { $0.0.who == 1 && $0.0.limb == .arm }.map { abs($0.1[1]) }
             #expect(arms.count == 2 && arms.allSatisfy { calm ? $0 < 0.001 : $0 > 0.03 })
         }
+        // In small squares, and in the scenes of a storyboard, nothing is turned either.
+        var page = Self.room(.pixel)
+        page.play([d(.sit, 0, 1.5, with: 2), d(.wave, 1.5, 1)], turns: false)
+        let stage = try #require(await StageScene.make(page, film: page.film, isLive: true, style: .pixel, width: 600, scale: 1) { _ in nil })
+        for i in 0..<30 { for (o, p) in zip(stage.owners, stage.places(at: Double(i) / 10)) where o.who == 1 { #expect(abs(p[1]) < 0.0001 && abs(p[2]) < 0.0001) } }
     }
-    @Test func aNewFilmTakesThePlaceOfTheOldOne() {
-        var page = Self.room(.thin)
-        page.play([d(.jump, 0, 1.4)])
-        #expect(page.film?.isCalm == true && page.film?.acts.count == 1)
-        page.play([d(.jump, 0, 1)], calm: false)
+    @Test func aStoryboardPlaysCalmlyToo() {
+        var page = BoardPage(title: "")
+        page.tiles = [K.tile(1, [1, 1, 1, 1]), K.tile(2, [2, 1, 1, 1])]
+        let box = Tile.box(1, 1), small = DoingTests.man(200).map { $0.scaled(0.4, around: CGPoint(x: 0.2, y: 0.55), by: CGPoint(x: box.midX - 0.2, y: box.maxY - 0.02 - 0.55)) }
+        page.steps = [K.step(1, "man", small, tile: 1), K.step(2, "dog", [K.box(600, 250, 640, 330)], tile: 2)]
+        page.play([Deed(verb: .jump, who: [1], at: 0, lasts: 1.4, tile: 1), Deed(verb: .walk, who: [2], at: 0, lasts: 2, to: CGPoint(x: 0.7, y: 0.33), tile: 2)])
+        #expect(page.film?.isCalm == true && page.film!.acts[1].at > 1.4 && page.steps[0].sketch[0].bounds.maxX <= box.maxX)
+        page.play([Deed(verb: .jump, who: [1], at: 0, lasts: 1, tile: 1)], calm: false)
         #expect(page.film?.acts.count == 1 && page.film?.calm == false, "two ways are never in one film")
     }
     @Test func friendsInABoatStayInIt() {
@@ -206,12 +214,12 @@ private typealias K = BoardKit
         #expect(d.center.page.film?.isCalm == true)
         d.center.movesLively = { true }
         d.center.playAgain()
-        #expect(d.center.page.film?.isCalm == true && d.center.awaited == d.center.page.film?.id, "as it was played")
+        #expect(d.center.page.film?.isCalm == true && d.center.isAgain, "as it was played")
         d.center.filmEnds()
     }
     @Test func theAIIsToldToBeCalm() {
         let text = BoardPrompt.instructions(.finePen, moves: true)
-        #expect(text.contains("CALM AND RIGHT") && text.contains("one or two for each character") && !Preferences().movesLively)
+        #expect(text.contains("CALM AND RIGHT") && text.contains("one or two for each character") && !PictureArt.craft.contains("2 to 5 movements") && !Preferences().movesLively)
     }
 
     // MARK: What a critical eye found

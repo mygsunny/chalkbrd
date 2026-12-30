@@ -28,7 +28,7 @@ private typealias K = BoardKit
         return p
     }
     private func d(_ v: Deed.Verb, _ at: Double, _ lasts: Double, who: [Int] = [1], to: CGPoint? = nil, with: Int? = nil) -> Deed { Deed(verb: v, who: who, at: at, lasts: lasts, to: to, with: with) }
-    private func film(_ p: BoardPage, _ acts: [Deed]) -> Choreography { Choreography(actors: p.cast(acts).people, acts: acts, calm: false) }
+    private func film(_ p: BoardPage, _ acts: [Deed], turns: Bool = true) -> Choreography { Choreography(actors: p.cast(acts).people, acts: acts, turns: turns, calm: false) }
     private func leg(_ c: Choreography, _ n: Int = 1, _ id: Int = 1) -> Limb { c.actors[id]!.legs.first { $0.number == n }! }
     private func foot(_ c: Choreography, _ t: Double, _ n: Int = 1) -> CGPoint { let a = c.actors[1]!, p = c.poses(at: t)[1]!, l = leg(c, n); return p.place(p.bend(l).on(a.tip(l), l.pivot), feet: a.feet) }
     private func low(_ c: Choreography, _ t: Double) -> CGPoint { let a = c.actors[1]!; return c.poses(at: t)[1]!.place(CGPoint(x: a.middle.midX, y: a.middle.maxY), feet: a.feet) }
@@ -192,6 +192,25 @@ private typealias K = BoardKit
         let c = film(page, [d(.sit, 0, 1, with: 2)]), low = low(c, 2)
         for n in [1, 2] { let f = foot(c, 2, n); #expect(f.x > low.x && f.x < low.x + 0.2 && abs(f.y - low.y) < 0.08, "\(n) \(f)") }
     }
+    @Test func inPixelsNothingIsTurned() async throws {
+        var page = Self.room()
+        page.play([d(.sit, 0, 1, with: 2)], turns: false, calm: false)
+        let b = page.steps[0].sketch[1].bounds
+        #expect(b.width < 0.001 && b.midY < 0.55 - 0.045, "upright, but forward and up")
+        page.play([d(.stand, 0, 1)], turns: false, calm: false)
+        #expect(abs(page.steps[0].sketch[1].bounds.maxY - 0.55) < 0.001)
+        let stage = try #require(await StageScene.make(page, film: page.film, isLive: false, style: .pixel, width: 600, scale: 1) { _ in nil })
+        for t in stride(from: 0.0, through: 1, by: 0.1) { for p in stage.places(at: t) { #expect(abs(p[1]) < 0.0001 && abs(p[2]) < 0.0001) } }
+    }
+    @Test func aStoryboardStaysInItsTile() {
+        var page = BoardPage(title: "")
+        page.tiles = [K.tile(1, [1, 1, 1, 1]), K.tile(2, [2, 1, 1, 1])]
+        let box = Tile.box(1, 1), small = Self.man(200).map { $0.scaled(0.5, around: CGPoint(x: 0.2, y: 0.55), by: CGPoint(x: box.midX - 0.2, y: box.maxY - 0.02 - 0.55)) }
+        page.steps = [K.step(1, "man", small, tile: 1), K.step(2, "chair", [K.box(600, 250, 640, 330)], tile: 2)]
+        page.steps[0].faces = .right
+        page.play([Deed(verb: .take, who: [1], at: 0, lasts: 1, with: 2, tile: 1), Deed(verb: .sit, who: [1], at: 1, lasts: 1, to: CGPoint(x: 0.9, y: box.maxY - 0.02), tile: 1)], calm: false)
+        #expect(page.steps[0].sketch[0].bounds.maxX <= box.maxX + 0.01 && page.steps[0].isSeated && !page.layers[0].isHidden)
+    }
     @Test func twoAtOnceAndASofaForAll() {
         var page = Self.room()
         page.steps.append(K.step(10, "man", Self.man(320))); page.steps.append(K.step(11, "stool", [K.box(40, 480, 100, 490), K.box(45, 490, 50, 550)])); page.steps.append(K.step(12, "sofa", [K.box(600, 400, 960, 480), K.box(590, 470, 970, 550)]))
@@ -207,9 +226,9 @@ private typealias K = BoardKit
         #expect(abs(c.actors[11]!.seat!.y - 0.48) < 0.001 && c.actors[11]!.seat!.back == nil)
     }
     /// Every part of everybody, thirty times a second: nothing leaps, whatever build and whatever comes after what.
-    @Test(arguments: [(Faces.right, 90.0), (.left, 90), (.front, 90), (.right, 20), (.front, 30)]) func nothingLeaps(faces: Faces, legs: Double) {
+    @Test(arguments: [(Faces.right, 90.0, true), (.left, 90, true), (.front, 90, true), (.right, 20, true), (.front, 30, false)]) func nothingLeaps(faces: Faces, legs: Double, turns: Bool) {
         let page = Self.room(faces, legs: legs), acts = [d(.take, 0, 1.5, who: [1, 6], with: 2), d(.walk, 1.5, 1.5, who: [1, 6], to: CGPoint(x: 0.4, y: 0.55)), d(.put, 3, 1.2, who: [1, 6], to: CGPoint(x: 0.55, y: 0.55), with: 2), d(.sit, 4.2, 1.2, who: [1, 6], with: 2), d(.take, 5.4, 1, with: 5), d(.eat, 6.4, 3.2, with: 4), d(.put, 9.6, 1, with: 5), d(.eat, 10.6, 3.2, with: 9), d(.look, 13.8, 1, to: CGPoint(x: 0.9, y: 0.05)), d(.reach, 14.8, 1.4, with: 9), d(.stand, 16.2, 1, who: [1, 6]), d(.sit, 17.2, 1, who: [1, 6]), d(.walk, 18.2, 2, who: [1, 6], to: CGPoint(x: 0.15, y: 0.55)), d(.sit, 0, 1, who: [8]), d(.look, 1, 1, who: [8], with: 3), d(.jump, 3, 1, who: [8])]
-        let c = film(page, acts)
+        let c = film(page, acts, turns: turns)
         func points(_ t: Double) -> [(String, Bool, CGPoint)] {
             let p = c.poses(at: t)
             return p.keys.sorted().flatMap { id -> [(String, Bool, CGPoint)] in

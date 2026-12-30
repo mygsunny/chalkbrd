@@ -134,18 +134,35 @@ final class BoardWindowController: NSObject, NSWindowDelegate {
             return abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY)
         }
         let typing = window.firstResponder is NSTextView
+        // With Control as on other computers; while one types it moves in the text, as always on a Mac.
+        if (window.firstResponder as? NSTextView)?.string.isEmpty != false, !studio.showsLibrary, e.modifierFlags.intersection([.command, .control, .option, .shift]) == .control, let key = e.charactersIgnoringModifiers?.lowercased() {
+            let c = studio.center
+            switch key {
+            case "a": c.selectAll()
+            case "c" where c.selected != nil: studio.copyThings(c.chosen)
+            case "x" where c.selected != nil: studio.cutThings(c.chosen)
+            case "v": studio.pasteAnything()
+            case "d" where c.selected != nil: studio.duplicateThings(c.chosen)
+            case "z": if c.canUndo { c.undo() }
+            case "y": if c.canRedo { c.redo() }
+            default: return false
+            }
+            return true
+        }
+        // So does what is picked, while nothing is typed.
+        if typing, !studio.showsLibrary, (window.firstResponder as? NSTextView)?.string.isEmpty == true, [51, 117].contains(Int(e.keyCode)), studio.center.selected != nil, e.modifierFlags.intersection([.command, .control, .option]).isEmpty { studio.center.remove(studio.center.chosen); return true }
         guard !typing, !studio.showsLibrary, e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         switch Int(e.keyCode) {
         // With something picked the arrows nudge it; otherwise they turn the pages.
         case 123...126 where studio.center.selected != nil:
             let by: [Int: CGPoint] = [123: CGPoint(x: -0.004, y: 0), 124: CGPoint(x: 0.004, y: 0), 125: CGPoint(x: 0, y: 0.004), 126: CGPoint(x: 0, y: -0.004)]
-            if let id = studio.center.selected, let d = by[Int(e.keyCode)] { studio.center.moveLayer(id, by: d) }
+            if let d = by[Int(e.keyCode)] { studio.center.moveChosen(by: d) }
         case 124, 125, 121: studio.center.turn(by: 1)
         case 123, 126, 116: studio.center.turn(by: -1)
         // Escape puts down what is picked, then stops what is going on, then leaves the whole display. It never takes the window away.
         case 53:
             if studio.center.selected != nil { studio.center.select(nil) } else if studio.stage != .off || studio.center.isReading { hidden() } else if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
-        case 51, 117: if let id = studio.center.selected { studio.center.removeLayer(id) } else { return false }
+        case 51, 117: if studio.center.selected != nil { studio.center.remove(studio.center.chosen) } else { return false }
         default: return false
         }
         return true

@@ -114,6 +114,20 @@ struct BoardHistoryTests {
         after.pages[1].steps.append(K.step(9, "y", [K.box(1, 300, 50, 400)]))
         #expect(gone.adding(after, notIn: back).pages.count == 1)
     }
+    @Test func aSceneThatComesBackHasItsTile() {
+        var b = Board(), h = History()
+        b.pages[0].tiles = [K.tile(1, [1, 1, 1, 1])]
+        b.pages[0].steps = [K.step(1, "a", [K.box(50, 100, 100, 200)], tile: 1)]
+        h.note(b, group: 1)
+        b.pages[0].tiles!.append(K.tile(2, [2, 1, 1, 1]))
+        b.pages[0].steps.append(K.step(2, "b", [K.box(400, 100, 450, 200)], tile: 2))
+        b = h.undo(b)!
+        h.note(b, group: 2, clears: false)
+        b.pages[0].steps.append(K.step(3, "c", [K.box(120, 100, 150, 200)], tile: 1))
+        b = h.redo(b, group: 3)!
+        #expect(b.pages[0].steps.map(\.id) == [1, 3, 2])
+        #expect(b.pages[0].tiles?.map(\.id) == [1, 2])
+    }
     @Test func theTitleOfAPageComesBackWithItsSteps() {
         var b = Board(), h = History()
         b.pages.append(BoardPage())
@@ -135,6 +149,7 @@ struct BoardHistoryTests {
         var b = Board(), h = History()
         h.note(b, group: 1); add(1, &b)
         b.pages[0].steps.append(K.step(2, "", b.pages[0].changed(K.stroke(#"{"k":"move","steps":[1],"items":[],"by":[50,0]}"#), known: 1)))
+        b.pages[0].tiles = [K.tile(1, [1, 1, 2, 1])]
         #expect(try JSONDecoder().decode(Board.self, from: JSONEncoder().encode(b)) == b)
         #expect(try JSONDecoder().decode(History.self, from: JSONEncoder().encode(h)) == h)
     }

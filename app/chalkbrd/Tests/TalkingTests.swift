@@ -36,7 +36,7 @@ private typealias K = BoardKit
     }
     @Test func theMouthOpensForTheOneWhoSpeaks() async throws {
         let page = page, id = page.steps[0].id
-        for style in [DrawingStyle.finePen, .crayon] {
+        for style in [DrawingStyle.finePen, .pixel] {
             let stage = try #require(await StageScene.make(page, film: nil, isLive: true, style: style, width: 600, scale: 1) { _ in nil })
             // The last two are the line and the opening that takes its place.
             let n = stage.pieces.count, line = n - 2, hole = n - 1
@@ -73,10 +73,34 @@ private typealias K = BoardKit
         #expect(d.center.tale == nil && d.center.pending.isEmpty)
         let text = BoardPrompt.input(Board(), current: UUID(), words: "New page: a whale in the sea.", isOpen: false, plan: ["New page: a fox on a beach.", "New page: a whale in the sea."], page: 2)
         #expect(text.contains("PAGE 2 OF 2") && text.contains("fox on a beach"))
-        #expect(BoardPrompt.instructions(.blackboard, plans: true).contains("\"story\"") && !BoardPrompt.instructions(.blackboard).contains("\"story\""))
-        #expect(BoardPrompt.schema(.blackboard, plans: true).contains("\"plan\"") && !BoardPrompt.schema(.blackboard).contains("\"plan\""))
+        #expect(BoardPrompt.instructions(.clay, plans: true).contains("\"story\"") && !BoardPrompt.instructions(.clay).contains("\"story\""))
+        #expect(BoardPrompt.schema(.clay, plans: true).contains("\"plan\"") && !BoardPrompt.schema(.clay).contains("\"plan\""))
     }
 
+    // MARK: Storyboards
+    @Test func scenesPlayOneAfterTheOtherInTheirTiles() async throws {
+        var p = BoardPage(steps: [], tiles: [Tile(id: 1, [1, 1, 1, 1])!, Tile(id: 2, [2, 1, 1, 1])!])
+        let one = Tile.box(1, 1), two = Tile.box(2, 1)
+        func fox(_ id: Int, _ r: CGRect) -> Step { var s = K.step(id, "fox", [K.box(r.minX * 1000 + 20, r.minY * 1000 + 100, r.minX * 1000 + 90, r.minY * 1000 + 200, .orange)]); s.tile = id; return s }
+        p.steps = [fox(1, one), fox(2, two)]
+        p.play([Deed(verb: .leave, who: [1], at: 0, lasts: 2, to: CGPoint(x: 0.9, y: 0.3), tile: 1), Deed(verb: .jump, who: [2], at: 7, lasts: 1, tile: 2)])
+        let film = try #require(p.film)
+        #expect(film.acts[1].at > 2 && film.acts[1].at < 3 && film.acts[0].at == 0, "\(film.acts)")
+        // It leaves its tile, not the page: hidden, though the page goes on.
+        #expect(p.layers[0].isHidden)
+        let c = Choreography(actors: p.beforeFilm!.actors, acts: film.acts), late = c.poses(at: 1.95)[1]!
+        #expect(one.midX + late.by.x < two.maxX, "just outside of its own tile")
+        let stage = try #require(await StageScene.make(p, film: film, isLive: true, style: .finePen, width: 600, scale: 1) { _ in nil })
+        // Each part in front of the background that was painted before it.
+        #expect(stage.children.compactMap { ($0 as? SKCropNode)?.zPosition } == [0, 1] && stage.pieces.allSatisfy { $0.frame != nil })
+        // Another scene later: what was seen before is not lost, and it goes on from there.
+        var three = fox(3, Tile.box(3, 1))
+        three.tile = 3
+        p.tiles!.append(Tile(id: 3, [3, 1, 1, 1])!)
+        p.steps.append(three)
+        p.play([Deed(verb: .jump, who: [3], at: 0, lasts: 1, tile: 3)])
+        #expect(p.film!.acts.count == 3 && p.film!.fresh! > film.lasts && p.film!.start.count == 3 && p.film!.start[0].sketch == film.start[0].sketch)
+    }
     /// A child in front of its mother does not come in again with her, as her scarf does.
     @Test func aChildIsNoScarf() {
         func box(_ r: CGRect, _ face: Bool = false) -> PadItem { var i = PadItem(shape: .box(r, round: true), text: "", color: nil, isQuiet: false); if face { i.face = Face(kind: .eyes, pivot: CGPoint(x: r.midX, y: r.midY)) }; return i }

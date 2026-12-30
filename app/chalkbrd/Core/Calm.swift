@@ -17,9 +17,9 @@ nonisolated enum Calm {
     static let grounds = ["bed", "rock", "stone", "log", "stump", "box", "crate", "step", "stairs", "platform", "stage", "cabinet", "counter", "worktop", "shelf", "roof", "床", "石", "箱", "台"]
 
     /// Everything gets the time it needs: a way that is too far for its seconds takes longer, and what comes after it waits.
-    static func paced(_ acts: [Deed], _ people: [Int: Choreography.Actor]) -> [Deed] {
+    static func paced(_ acts: [Deed], _ people: [Int: Choreography.Actor], turns: Bool) -> [Deed] {
         guard acts.contains(where: { $0.verb.travels || $0.verb == .jump }) else { return acts }
-        let c = Choreography(actors: people, acts: acts)
+        let c = Choreography(actors: people, acts: acts, turns: turns)
         var out = acts, extra: [(at: Double, by: Double)] = []
         for i in acts.indices.sorted(by: { (acts[$0].ends, $0) < (acts[$1].ends, $1) }) where (acts[i].verb.travels || acts[i].verb == .jump) && acts[i].lasts < 4.5 {
             let d = acts[i], a = c.poses(at: d.at), b = c.poses(at: d.verb == .leave ? d.ends - 0.001 : d.ends)
@@ -60,7 +60,7 @@ nonisolated extension Choreography {
     /// The middle of the body, which stays where it is when somebody turns round.
     private func centre(_ a: Actor, _ p: Pose) -> Double { p.place(CGPoint(x: a.middle.midX, y: a.feet.y), feet: a.feet).x }
     private func shift(_ out: inout Pose, _ a: Actor, to x: Double) { out.by.x += x - centre(a, out) }
-    /// From one picture to the next it looks the other way: never thin in between.
+    /// From one picture to the next it looks the other way, as a cut-out does: never thin in between.
     private func turn(_ out: inout Pose, _ a: Actor, _ isFlipped: Bool) { guard out.isFlipped != isFlipped else { return }; let x = centre(a, out); out.isFlipped = isFlipped; shift(&out, a, to: x) }
     private func turn(_ out: inout Pose, _ a: Actor, towards x: Double, unless far: Double) { let c = centre(a, out); if a.faces != .front, abs(x - c) > far { turn(&out, a, (x > c) != (a.faces == .right)) } }
 
@@ -116,6 +116,7 @@ nonisolated extension Choreography {
         let x = Self.ease(rises ? (p - 0.12) / 0.88 : falls ? p / 0.85 : p), y = Self.ease(rises ? p / 0.8 : falls ? (p - 0.15) / 0.85 : p)
         shift(&out, a, to: from.x + (to - from.x) * x)
         out.by.y = from.y + (end.by.y - from.y) * y - Calm.wave(p) * up
+        if up > 0 { out.air = max(out.air, min(1, Calm.wave(min(p * 2, 1) / 2 + (p > 0.8 ? (p - 0.8) * 2.5 : 0)))) }
     }
 
     /// One thing that somebody does, for the calm way.
@@ -126,6 +127,7 @@ nonisolated extension Choreography {
         if act.verb.rises, was.rest != Rest() {
             let up = min(0.8, act.lasts * 0.4)
             out.rest = .mix(was.rest, Rest(), !isNow || up <= 0 ? 1 : Self.ease(since / up))
+            if was.rest.castsNone, since < up { out.air = 1 - Self.ease(since / up) }
             if isNow { (p, time) = (max(0, (since - up) / (act.lasts - up)), max(0, since - up)) }
             if p <= 0, act.verb != .enter { return out }
         }
@@ -134,7 +136,7 @@ nonisolated extension Choreography {
         func inside(_ x: Double) -> Double { min(max(x, min(room.minX, at.x)), max(room.maxX, at.x)) }
         /// Who sits on a chair with a back cannot turn round.
         func face(_ x: Double) { if !was.rest.isFixed { turn(&out, a, towards: x, unless: a.box.width * 0.2) } }
-        let head = a.head.flatMap { a.sound.contains($0) ? $0 : nil }
+        let head = a.head.flatMap { a.sound.contains($0) && turns ? $0 : nil }
 
         switch act.verb {
         case .walk, .run, .hop, .fly, .swim, .slide, .enter, .leave:
@@ -183,7 +185,7 @@ nonisolated extension Choreography {
             case .slide: break
             default: out.by.y -= bob * size * (act.verb == .run ? 0.02 : 0.013)
             }
-            guard up == 0 else { break }
+            guard turns, up == 0 else { break }
             if [.walk, .run, .hop, .enter, .leave].contains(act.verb), a.strides { for l in a.legs { out.limbs[l] = sin(phase) * live * Calm.leg * (l.number % 2 == 0 ? 1 : -1) * (a.legs.count == 4 && l.number > 2 ? -1 : 1) } }
             if act.verb == .fly { for l in a.limbs.keys where l.kind == .wing && a.sound.contains(l) { out.limbs[l] = sin(time * 6) * Calm.wing * live * (l.number % 2 == 0 ? 1 : -1) } }
         case .jump:
@@ -195,14 +197,14 @@ nonisolated extension Choreography {
                 glide(&out, a, to: CGPoint(x: to.x + aside, y: to.y), p, up: size * 0.16, isBody: true)
             } else if isNow {
                 let n = max(1, (act.lasts / 1.4).rounded()), s = Calm.wave((p * n).truncatingRemainder(dividingBy: 1))
-                out.by.y -= s * size * 0.13
+                out.by.y -= s * size * 0.13; out.air = max(out.air, s * 0.6)
             }
         case .hug, .kiss: if let o = other { near(&out, a, o.a, o.pose, p, leads: true) }
         case .wave:
             guard isNow else { break }
             let k = Self.hold(p, 0.25, 0.75), busy = busy(id, held)
             // An arm that hangs down is lifted a little to its own side, away from the body and from who stands there; one that is up already only sways.
-            let ways = a.arms.filter { a.sound.contains($0) && !busy.contains($0) }.map { arm -> (arm: Limb, side: Double, by: Double, cost: Double) in
+            let ways = !turns ? [] : a.arms.filter { a.sound.contains($0) && !busy.contains($0) }.map { arm -> (arm: Limb, side: Double, by: Double, cost: Double) in
                 let t = a.tip(arm), off = arm.pivot.x - a.middle.midX, side: Double = a.ahead != 0 && abs(off) < a.middle.width * 0.2 ? a.ahead : off < 0 ? -1 : 1
                 let low = atan2(t.y - arm.pivot.y, side * (t.x - arm.pivot.x)), by = min(Calm.arm, max(0, low + 0.35)), hand = out.place(Bend(turn: -side * by).on(t, arm.pivot), feet: a.feet)
                 let isIn = actors.contains { w, o in w != id && o.isSomebody && (all[w]?.alpha ?? 0) > 0.05 && moved(o, all[w]!).offsetBy(dx: all[w]!.rest.by.x, dy: all[w]!.rest.by.y).contains(hand) }
@@ -233,7 +235,7 @@ nonisolated extension Choreography {
         case .sit: return sit(act, id, a, out, thing, p, time, at, inside, slot, &all, &held)
         case .stand:
             out.rest = .mix(was.rest, Rest(), Self.ease(p))
-            if isNow, was.rest.isRaised { out.rest.by.y -= Calm.wave(p) * 0.012 }
+            if isNow, was.rest.castsNone { out.rest.by.y -= Calm.wave(p) * 0.012; out.air = 1 - Self.ease(p) }
         case .take:
             guard let t = thing, held[t.id]?.by != id else { break }
             let isBig = Self.isBig(t.a, for: a)
@@ -304,7 +306,7 @@ nonisolated extension Choreography {
             }
             let x = p * n, i = min(n - 1, x.rounded(.down)), c = x - i, up = Calm.wave(c / 0.8), k = Self.hold(p, 0.2 / n, 1 - 0.25 / n)
             // The hand goes up a little with what it eats with, and comes down again.
-            if let n = held.values.first(where: { $0.by == id && !$0.isBig })?.arms.first, let l = a.arms.first(where: { $0.number == n && a.sound.contains($0) }) { out.limbs[l] = (a.tip(l).x < l.pivot.x ? 1 : -1) * 0.16 * up * k }
+            if turns, let n = held.values.first(where: { $0.by == id && !$0.isBig })?.arms.first, let l = a.arms.first(where: { $0.number == n && a.sound.contains($0) }) { out.limbs[l] = (a.tip(l).x < l.pivot.x ? 1 : -1) * 0.16 * up * k }
             if let f = thing, drinks, !inHand { all[f.id]!.by.y -= up * k * min(0.022, a.box.height * 0.09) }
             if let f = thing, !drinks {
                 let bites = (i + Self.ease((c - 0.45) / 0.15)) / n, s = max(0.02, isWhole ? 1 - bites : 1 - bites * 0.4)
@@ -329,7 +331,7 @@ nonisolated extension Choreography {
             if let to {
                 face(to.x)
                 let eye = a.head.flatMap { a.limbs[$0] } ?? CGPoint(x: a.box.midX, y: a.box.minY + a.box.height * 0.3), v = { let q = out.back(to, feet: a.feet); return CGPoint(x: q.x - eye.x, y: q.y - eye.y) }(), far = max(0.001, hypot(v.x, v.y))
-                if head != nil { r.look = a.ahead != 0 ? (a.ahead * v.x < 0 ? 0 : a.ahead * min(1, max(-1, atan2(v.y, max(0.02, a.ahead * v.x)))) * Calm.head) : v.x / far * Calm.head } else { r.lean = (to.x >= at.x ? 1 : -1) * 0.02 }
+                if head != nil { r.look = a.ahead != 0 ? (a.ahead * v.x < 0 ? 0 : a.ahead * min(1, max(-1, atan2(v.y, max(0.02, a.ahead * v.x)))) * Calm.head) : v.x / far * Calm.head } else if turns { r.lean = (to.x >= at.x ? 1 : -1) * 0.02 }
             }
             out.rest = .mix(was.rest, r, act.lasts <= 0 || !isNow ? 1 : Self.ease(time / min(1, act.lasts)))
         case .grow, .shrink:
@@ -398,6 +400,7 @@ nonisolated extension Choreography {
         out.rest.by.y = was.rest.by.y + (end.rest.by.y - was.rest.by.y) * y
         out.by.y = was.by.y + (end.by.y - was.by.y) * y - (top == nil || abs(stop - start) + far < 0.005 ? 0 : Calm.wave(p) * (0.012 + abs(stop - start) * 0.2))
         shift(&out, a, to: from + (goal.x - from) * x)
+        if top != nil, end.rest.castsNone { out.air = max(out.air, was.rest.castsNone ? 1 : Self.ease(p * 1.6)) }
         return out
     }
     /// How somebody is on a seat, or on the ground: nothing is bent. Legs that are too long for it stay on the floor, and as much of them as can goes behind the body.

@@ -14,7 +14,7 @@ enum Portions {
     }
     static let most = 6, large = 0.3
     static func boxes(_ page: BoardPage, _ pieces: [BoardPage.Piece], _ items: [PadItem]) -> [CGRect] {
-        pieces.map { p in switch p { case .line(let i): items[i].bounds; case .photo(let id): page.photos.first { $0.id == id }?.box ?? .zero } }
+        pieces.map { p in switch p { case .line(let i): items[i].bounds; case .photo(let id): page.photos.first { $0.id == id }?.outer ?? .zero; case .drawn(let id): page.layers.first { $0.id == .step(id) }?.box ?? .zero; case .ink(let id): page.layers.first { $0.id == .ink(id) }?.box ?? .zero } }
     }
     /// Until what has just changed is on its way to the screen.
     static func shown() async {
@@ -36,10 +36,11 @@ enum Portions {
         let w = Int((width * scale).rounded()), h = Int((width * Pad.height * scale).rounded())
         guard w > 0, h > 0, let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: isBare ? CGColorSpace.displayP3 : CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         let pieces = page.pieces, lines = of(boxes(page, pieces, page.items)).map { StillPage.Part.pieces(Array(pieces[$0])) }
-        // Straight onto the picture, in the colours of the screen, it is dot for dot what the board shows.
+        // Straight onto the picture, in the colours of the screen, it is dot for dot what the board shows. The light that glass adds comes out right only in a picture of its own.
+        let isStraight = isBare && style != .glass
         for part in isBare ? lines : [.ground] + lines + [.over] {
             let from = ContinuousClock.now, renderer = ImageRenderer(content: StillPage(page: page, style: style, width: width, photo: photo, part: part))
-            if isBare {
+            if isStraight {
                 renderer.render { _, draw in
                     c.saveGState()
                     c.scaleBy(x: scale, y: scale)
@@ -65,8 +66,8 @@ struct PaintsAhead: View {
     private struct Key: Equatable { var page: UUID, width: CGFloat, isCalm: Bool, count: Int }
     var body: some View {
         let c = studio.center
-        Color.clear.allowsHitTesting(false).task(id: Key(page: c.pageID, width: width, isCalm: !c.isBusy && c.dragged == nil && !studio.showsLibrary && studio.movie == nil, count: c.board.pages.count)) {
-            guard !c.isBusy, c.dragged == nil, !studio.showsLibrary, studio.movie == nil, let at = c.board.index(c.pageID) else { return }
+        Color.clear.allowsHitTesting(false).task(id: Key(page: c.pageID, width: width, isCalm: !c.isBusy && !c.isHandling && !studio.showsLibrary && studio.movie == nil, count: c.board.pages.count)) {
+            guard !c.isBusy, !c.isHandling, !studio.showsLibrary, studio.movie == nil, let at = c.board.index(c.pageID) else { return }
             // What moves on this page comes first.
             try? await Task.sleep(for: .seconds(1))
             let style = c.board.style, pages = c.board.pages.map(c.seen)

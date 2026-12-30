@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         memory.voice = { preferences.value.speaker == .chatGPT && hasNatural ? "ChatGPT" : "Mac \(SystemVoice.id(chinese: false) ?? "") \(SystemVoice.id(chinese: true) ?? "")" }
         let voice = RememberingVoice(natural ?? Launch.plainVoice(preferences), memory: memory) { StretchPlayer(volume: Launch.isMuted ? 0 : 1) }
         studio = Studio(preferences: preferences, provider: provider, voice: voice, memory: memory, vault: vault)
+        studio.center.painter = Painter(Launch.painter)
         board = BoardWindowController(studio)
         preferences.onChange = { [unowned self] old in changed(from: old) }
         NSApp.mainMenu = MainMenu.make(studio)
@@ -95,6 +96,12 @@ extension Launch {
     }
     /// The Beta and the usual app each keep a key of their own; a test copy never sees either.
     static var vault: any KeyVault { isTest ? MemoryVault() : KeychainVault(service: Bundle.main.bundleIdentifier ?? "com.chalkbrd.app") }
+    /// A process of its own, in which the image tool may run.
+    static var painter: any GenerationProvider {
+        var configuration = CodexConfiguration()
+        configuration.paints = true
+        return CodexProvider(configuration)
+    }
     static func plainVoice(_ preferences: PreferenceStore) -> any Voice {
         #if DEBUG
         if ProcessInfo.processInfo.environment["CHALK_SILENT"] != nil { return SilentVoice() }

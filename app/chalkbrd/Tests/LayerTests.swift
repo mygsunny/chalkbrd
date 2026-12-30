@@ -60,6 +60,9 @@ private typealias K = BoardKit
         // Put in front by hand it stays there.
         var p = dog("Clouds", 480, 190); p.arrange(.step(3), to: 2)
         #expect(names(p) == ["Meadow", "Dog", "Clouds"])
+        // The sun of another scene keeps its place.
+        var q = dog("Sun", 480, 190); q.steps[1].tile = 1; q.steps[2].tile = 2
+        #expect(names(q) == ["Meadow", "Dog", "Sun"])
     }
     @Test func aPhotoCanLieOnTop() {
         var p = scene

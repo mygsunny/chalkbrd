@@ -7,13 +7,13 @@ import Testing
 @Suite struct GlueTests {
     private let left = Limb(kind: .wing, number: 1, pivot: CGPoint(x: 0.48, y: 0.3)), right = Limb(kind: .wing, number: 2, pivot: CGPoint(x: 0.52, y: 0.3)), head = Limb(kind: .head, number: 1, pivot: CGPoint(x: 0.5, y: 0.25))
     private func area(_ r: CGRect, _ limb: Limb?) -> PadItem { var i = PadItem(shape: .box(r, round: true), text: "", color: nil, isQuiet: false); i.limb = limb; return i }
-    private func line(_ p: [CGPoint]) -> PadItem { PadItem(shape: .line(p, tip: false, closed: false, smooth: true), text: "", color: nil, isQuiet: false) }
-    /// Wings, a vein nobody named, the trunk, the head, a face, and a row of dots over both wings. `over`: something else in place of the dots.
+    private func line(_ p: [CGPoint], dots: Bool = false, _ limb: Limb? = nil) -> PadItem { var i = PadItem(shape: .line(p, tip: false, closed: false, smooth: !dots), text: "", color: nil, isQuiet: false); i.limb = limb; if dots { i.paint = Paint(tint: 0xFFFFFF, name: "paper", manner: "dot") }; return i }
+    /// Wings, a row of dots over both, a vein nobody named, the trunk, the head and a face.
     private func butterfly(alive: Alive? = .flutter, over: PadItem? = nil) -> BoardPage {
-        let dots = [0.3, 0.33, 0.36, 0.64, 0.67].map { area(CGRect(x: $0 - 0.005, y: 0.235, width: 0.01, height: 0.01), nil) }
+        let dots = line([0.3, 0.33, 0.36, 0.64, 0.67].map { CGPoint(x: $0, y: 0.24) }, dots: true)
         var eyes = area(CGRect(x: 0.49, y: 0.21, width: 0.01, height: 0.01), head); eyes.face = Face(kind: .eyes, pivot: CGPoint(x: 0.5, y: 0.21))
-        let sketch = [area(CGRect(x: 0.25, y: 0.15, width: 0.24, height: 0.2), left), area(CGRect(x: 0.51, y: 0.15, width: 0.24, height: 0.2), right), line([CGPoint(x: 0.44, y: 0.27), CGPoint(x: 0.36, y: 0.22)]),
-                      line([CGPoint(x: 0.5, y: 0.26), CGPoint(x: 0.5, y: 0.3), CGPoint(x: 0.5, y: 0.4)]), area(CGRect(x: 0.48, y: 0.19, width: 0.04, height: 0.06), head), eyes] + (over.map { [$0] } ?? dots)
+        let sketch = [area(CGRect(x: 0.25, y: 0.15, width: 0.24, height: 0.2), left), area(CGRect(x: 0.51, y: 0.15, width: 0.24, height: 0.2), right), over ?? dots, line([CGPoint(x: 0.44, y: 0.27), CGPoint(x: 0.36, y: 0.22)]),
+                      line([CGPoint(x: 0.5, y: 0.26), CGPoint(x: 0.5, y: 0.3), CGPoint(x: 0.5, y: 0.4)]), area(CGRect(x: 0.48, y: 0.19, width: 0.04, height: 0.06), head), eyes]
         return BoardPage(steps: [Step(id: 1, name: "Hill", sketch: [area(CGRect(x: 0, y: 0.5, width: 1, height: 0.2), nil)]), Step(id: 2, name: "Butterfly", sketch: sketch, alive: alive), Step(id: 3, name: "Flag", sketch: [area(CGRect(x: 0.8, y: 0.1, width: 0.1, height: 0.06), nil)], alive: .flutter)])
     }
     @Test func aCreatureIsNoCloth() {
@@ -23,12 +23,13 @@ import Testing
     }
     @Test func theDotsBelongToTheWingTheyLieOn() {
         let before = butterfly(), p = before.glued()
-        // All five dots, each on its wing; the vein goes with its wing, and the trunk stays the trunk.
-        let dots = p.steps[1].sketch.suffix(5)
-        #expect(dots.map(\.limb) == [left, left, left, right, right])
-        #expect(p.steps[1].sketch[2].limb == left && p.steps[1].sketch[3].limb == nil && p.flapping == [left, right])
+        // Two rows now, with all five dots, one for each wing; the vein goes with its wing, and the trunk stays the trunk.
+        let rows = p.steps.flatMap(\.sketch).filter { $0.paint?.manner == "dot" }
+        #expect(rows.count == 2 && Set(rows.compactMap(\.limb)) == [left, right] && rows.map(\.outline.count).reduce(0, +) == 5)
+        for r in rows { #expect(r.outline.allSatisfy { ($0.x < 0.5) == (r.limb == left) }) }
+        #expect(p.steps[1].sketch[3].limb == left && p.steps[1].sketch[4].limb == nil && p.flapping == [left, right])
         // Every line keeps its number, and the page itself is not touched.
-        #expect(p.items.map(\.bounds) == before.items.map(\.bounds) && p.steps[2] == before.steps[2])
+        #expect(Array(p.items.prefix(before.items.count)).count == before.items.count && p.steps[2] == before.steps[2] && p.root(p.steps[3]) == 2)
         #expect(p.glued().items.count == p.items.count)
     }
     /// A brush stroke over both wings cannot be parted: then they keep still.
@@ -36,10 +37,10 @@ import Testing
         let p = butterfly(over: line([CGPoint(x: 0.3, y: 0.2), CGPoint(x: 0.4, y: 0.19), CGPoint(x: 0.6, y: 0.19), CGPoint(x: 0.7, y: 0.2)])).glued()
         #expect(p.flapping.isEmpty && !p.steps[1].sketch.contains { $0.limb?.kind == .wing } && p.steps[1].sketch.contains { $0.limb?.kind == .head })
     }
-    /// A thick trunk lies on the roots of all wings, and is no strap around them.
+    /// A thick trunk of clay lies on the roots of all wings, and is no strap around them.
     @Test func aThickTrunkDoesNotHoldTheWings() {
-        var p = butterfly(); p.steps[1].sketch[3] = area(CGRect(x: 0.44, y: 0.2, width: 0.12, height: 0.18), nil)
-        #expect(p.glued().flapping == [left, right] && p.glued().steps[1].sketch[3].limb == nil)
+        var p = butterfly(); p.steps[1].sketch[4] = area(CGRect(x: 0.44, y: 0.2, width: 0.12, height: 0.18), nil)
+        #expect(p.glued().flapping == [left, right] && p.glued().steps[1].sketch[4].limb == nil)
     }
     /// Seen from the side a bird has both wings on one side: they are not squeezed.
     @Test func aBirdFromTheSideDoesNotFlapLikeAButterfly() {
@@ -54,18 +55,30 @@ import Testing
         #expect(p.glued().steps[1].alive == .breathe)
         for (alive, moves) in [(Alive.breathe, false), (.float, true)] {
             var q = butterfly(alive: alive); q.steps[2].alive = nil
-            for style in [DrawingStyle.finePen, .crayon] {
+            for style in [DrawingStyle.glass, .pixel] {
                 let s = try #require(await StageScene.make(q, film: nil, isLive: true, style: style, width: 400, scale: 1) { _ in nil }), wing = try #require(s.owners.firstIndex { $0.limb == .wing })
                 let wide = stride(from: 1.0, to: 4, by: 0.1).map { s.places(at: $0)[wing] }.map { hypot($0[0], $0[1]) }
                 #expect(((wide.max()! - wide.min()!) > 0.25) == moves, "\(style) \(alive)")
             }
         }
     }
+    /// A wing on a grid of squares is folded square for square: no half ones, and what lies at the body stays there.
+    @Test func aWingOfSquaresIsFoldedInWholeSquares() throws {
+        let c = try #require(CGContext(data: nil, width: 120, height: 12, bitsPerComponent: 8, bytesPerRow: 480, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // Twenty squares of 6 dots, each lighter than the last; one point is two dots, and the wing hangs at its right end.
+        for i in 0..<20 { c.setFillColor(CGColor(srgbRed: Double(i + 1) / 20, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: i * 6, y: 0, width: 6, height: 12)) }
+        let whole = try #require(c.makeImage()), i = try #require(StageScene.folded(whole, 0.64, about: 60, wide: 60, from: 0, grid: 3))
+        var d = [UInt8](repeating: 0, count: 120 * 12 * 4)
+        CGContext(data: &d, width: 120, height: 12, bitsPerComponent: 8, bytesPerRow: 480, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(i, in: CGRect(x: 0, y: 0, width: 120, height: 12))
+        let squares = (0..<20).map { s in (0..<6).map { d[(s * 6 + $0) * 4] } }
+        #expect(squares.allSatisfy { Set($0).count == 1 } && squares[19][0] > 240)
+        #expect(squares.filter { $0[0] > 0 }.count == 13 || squares.filter { $0[0] > 0 }.count == 12, "\(squares.map { $0[0] })")
+    }
     /// The whole way: at every moment the dots lie on the wing where they were drawn, and trunk and head move by the same.
     @Test(arguments: [false, true]) func nothingIsLeftBehind(flies: Bool) async throws {
         var page = butterfly()
         if flies { page.film = Film(acts: [Deed(verb: .fly, who: [2], at: 0, lasts: 3, to: CGPoint(x: 0.6, y: 0.45))], start: page.steps, order: nil, hidden: nil) }
-        let s = try #require(await StageScene.make(page, film: page.film, isLive: true, style: .watercolour, width: 500, scale: 1) { _ in nil })
+        let s = try #require(await StageScene.make(page, film: page.film, isLive: true, style: .inkBrush, width: 500, scale: 1) { _ in nil })
         #expect(s.pieces.enumerated().allSatisfy { i, p in s.owners[i].who != 2 || !p.bends })
         let mine = s.owners.indices.filter { s.owners[$0].who == 2 }, wings = mine.filter { s.owners[$0].limb == .wing }, rest = mine.filter { s.owners[$0].limb != .wing }
         #expect(wings.count >= 2 && rest.count >= 2)

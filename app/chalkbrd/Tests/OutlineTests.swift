@@ -1,9 +1,44 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 
-/// What moves on a page keeps its place before and behind the others.
+/// The line around a shape comes before what is inside it, in every style that has one.
 @Suite struct OutlineTests {
+    private func colours(_ style: DrawingStyle, _ entry: [String: Any], drawn: Double) throws -> (inside: Bool, rim: Bool) {
+        let art = style.art, item = PadItem.all(entry, art: art?.guide)[0], size = CGSize(width: 600, height: 375)
+        func shot(_ d: Double) throws -> CGImage {
+            let v = Canvas { c, _ in if d > 0 { art?.paint(ArtStroke(item: item, frame: nil, drawn: d), &c) } }.frame(width: size.width, height: size.height).background(.white)
+            let r = ImageRenderer(content: v); r.scale = 1
+            return try #require(r.cgImage)
+        }
+        func dots(_ i: CGImage) -> [UInt8] { var d = [UInt8](repeating: 0, count: 600 * 375 * 4); let c = CGContext(data: &d, width: 600, height: 375, bitsPerComponent: 8, bytesPerRow: 2400, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!; c.draw(i, in: CGRect(origin: .zero, size: size)); return d }
+        let bare = dots(try shot(0)), now = dots(try shot(drawn))
+        func changed(_ r: CGRect) -> Bool { var n = 0; for y in Int(r.minY)..<Int(r.maxY) { for x in Int(r.minX)..<Int(r.maxX) { let k = (y * 600 + x) * 4; if (0..<3).contains(where: { abs(Int(bare[k + $0]) - Int(now[k + $0])) > 24 }) { n += 1 } } }; return n > 20 }
+        return (changed(CGRect(x: 270, y: 160, width: 60, height: 50)), changed(CGRect(x: 110, y: 70, width: 380, height: 20)))
+    }
+    @Test func theLineComesFirst() throws {
+        let box: [String: Any] = ["k": "b", "p": [200, 133, 800, 500], "f": "rect"]
+        let all: [(DrawingStyle, [String: Any])] = [(.copied, ["c": "#3377CC", "d": "#112244", "m": "lined", "s": 6]), (.anime, ["c": "#3377CC", "d": "#112244", "m": "lined", "s": 6]), (.comic, ["c": "blue", "d": "", "m": "dots"]), (.pixel, ["c": "red", "d": "", "m": "sprite"])]
+        for (style, more) in all {
+            let entry = box.merging(more) { $1 }, half = try colours(style, entry, drawn: style == .pixel ? 0.4 : 0.5), whole = try colours(style, entry, drawn: 1)
+            #expect(half.rim && !half.inside && whole.rim, "\(style)")
+            #expect(whole.inside, "\(style)")
+        }
+    }
+    @Test func anOutlineOfItsOwnIsDrawnBeforeTheCrayon() {
+        let art = PictureArt().guide, p = [200, 200, 400, 200, 400, 400, 200, 400]
+        func item(_ m: String, _ p: [Int]) -> PadItem { PadItem.all(["k": "l", "p": p, "f": "c", "c": "#CC3322", "d": "", "m": m, "s": 5], art: art)[0] }
+        let items = [item("crayon", p), item("pen", p), item("crayon", [600, 200, 700, 200, 700, 300, 600, 300])]
+        #expect(Pad.rims(items) == [0: 1] && Pad.grounds(items)[0]?.contains(1) == true && Pad.grounds(items)[1]?.contains(0) != true)
+        // The pen takes the outline first, then the colour, also when the voice tells of it.
+        for speaks in [false, true] {
+            let lines = items.enumerated().map { PenSchedule.Line(id: $0.offset, mark: 1, item: $0.element, pause: 0.2) }, sheet = PenSchedule.Sheet(lines, frames: [nil, nil, nil], gone: [:], said: speaks ? [1] : [], speaks: speaks, together: !speaks)
+            var pen = PenSchedule(), now = ContinuousClock.now, order: [Int] = []
+            for _ in 0..<60 { switch pen.next(sheet, .init(now: now, isNow: { _ in speaks }), sticks: { _ in }) { case .wait(let t): now = max(t, now + .milliseconds(1)); case .begin(let i): order.append(i); case .done: break; default: break } }
+            #expect(order.firstIndex(of: 1)! < order.firstIndex(of: 0)! && Set(order) == [0, 1, 2], "\(order)")
+        }
+    }
     /// It gets dark for all of them, and only the sun goes down.
     @Test func theHillsDoNotSinkWithTheSun() {
         func actor(_ r: CGRect) -> Choreography.Actor { .init(box: r, faces: .front) }

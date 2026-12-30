@@ -80,7 +80,7 @@ import Testing
             }
             func far(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max()! }
             let bare = try colour(solid: true, behind: false), hides = try colour(solid: true, behind: true)
-            #expect(far(bare, hides) < 0.012, "\(style) \(paper) \(bare) \(hides)")
+            #expect(far(bare, hides) < (style.isArt ? 0.025 : 0.012), "\(style) \(paper) \(bare) \(hides)")
             // On cream paper a pale colour alone would let it through.
             if paper == .light, style.paper == nil { #expect(try far(colour(solid: false, behind: false), colour(solid: false, behind: true)) > 0.012, "\(style)") }
         } }

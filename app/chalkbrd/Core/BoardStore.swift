@@ -147,6 +147,8 @@ nonisolated struct BoardCard: Codable, Equatable, Identifiable {
         try jpeg.write(to: to.appending(path: "\(photo.uuidString).jpg"), options: .atomic)
         photos[photo] = jpeg
     }
+    /// Its file lies beside this board, and is not only remembered from another one.
+    func keeps(photo: UUID, of board: UUID) -> Bool { FileManager.default.fileExists(atPath: url(board).appending(path: "photos/\(photo.uuidString).jpg").path) }
     func photo(_ id: UUID, of board: UUID) -> Data? {
         if let known = photos[id] { return known }
         let found = try? Data(contentsOf: url(board).appending(path: "photos/\(id.uuidString).jpg"))

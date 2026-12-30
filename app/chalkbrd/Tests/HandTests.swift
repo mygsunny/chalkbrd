@@ -29,6 +29,94 @@ import Testing
         let empty = page.ringed(circle(0.45, 0.5, 0.05))
         #expect(empty.whole.isEmpty && empty.part == .step(1))
     }
+    /// A banana is bent: most of the box around it is empty. A circle that is not exact, or not closed, means all of it.
+    @Test func aRoughCircleMeansTheWholeBanana() throws {
+        let bow = (0...10).map { let a = Double($0) / 10 * .pi; return CGPoint(x: 0.5 - 0.12 * cos(a), y: 0.3 + 0.12 * sin(a)) }, back = (0...10).reversed().map { let a = Double($0) / 10 * .pi; return CGPoint(x: 0.5 - 0.085 * cos(a), y: 0.3 + 0.075 * sin(a)) }
+        func thing(_ id: Int, _ name: String, _ s: PadItem.Shape) -> Step { Step(id: id, name: name, sketch: [PadItem(shape: s, text: "", color: .yellow, isQuiet: false)]) }
+        let page = BoardPage(steps: [thing(1, "table", .box(CGRect(x: 0, y: 0.35, width: 1, height: 0.27), round: false)), thing(2, "banana", .line(bow + back, tip: false, closed: true, smooth: true)), thing(3, "cup", .box(CGRect(x: 0.66, y: 0.3, width: 0.08, height: 0.1), round: false))])
+        // All of it, a circle that cuts off an end, and one that is too small all round.
+        for ring in [circle(0.5, 0.36, 0.15), circle(0.47, 0.37, 0.12), circle(0.5, 0.36, 0.105)] { #expect(page.ringed(ring).whole == [.step(2)]) }
+        // Only its end: that is a part of it. The cup beside the ring is never meant.
+        #expect(page.ringed(circle(0.4, 0.33, 0.035)).whole.isEmpty)
+        // Rubbed close beside it, not on it.
+        #expect(page.rubbed([[CGPoint(x: 0.42, y: 0.445), CGPoint(x: 0.58, y: 0.445)]]) == [.step(2)])
+    }
+    @Test func mostOfTheWayRoundIsARing() throws {
+        let all = circle(300, 300, 90), way = [CGPoint(x: 700, y: 80), CGPoint(x: 600, y: 160), CGPoint(x: 480, y: 240)] + all.prefix(all.count * 3 / 4)
+        let ring = try #require(HandShape.openRing(HandShape.dense(way, step: 5)))
+        #expect(HandShape.holds(ring, CGPoint(x: 300, y: 300)) && HandShape.shape(ring).long < 260)
+        for part in [Array(all.prefix(all.count / 2)), (0..<60).map { CGPoint(x: 100 + Double($0) * 5, y: 100) }, (0..<120).map { CGPoint(x: 200 + 60 * sin(Double($0) / 5), y: 100 + Double($0) / 2) }] { #expect(HandShape.openRing(part) == nil) }
+        // However one rubs: wide or narrow, fast down or slowly, slanted.
+        for wide in [30.0, 60, 120] { for down in [0.3, 0.8, 2, 4] { for slant in [0, 0.5] {
+            let rub = (0..<160).map { let k = Double($0), x = wide * sin(k / 6); return CGPoint(x: 300 + x, y: 100 + k * down + x * slant) }
+            #expect(HandShape.openRing(rub) == nil, "\(wide) \(down) \(slant)")
+        } } }
+        // A hand is not even: three quarters of a crooked, flat circle are one.
+        for turn in [0.0, 1, 2.5, 4] { #expect(HandShape.openRing((0..<50).map { let a = turn + Double($0) / 50 * 1.5 * .pi, r = 1 + 0.08 * sin(a * 5); return CGPoint(x: 300 + 110 * r * cos(a), y: 300 + 75 * r * sin(a)) }) != nil, "\(turn)") }
+    }
+    /// Taken away is away: whatever is drawn, written or glued just then, and also when more of it comes.
+    @Test func whatIsDeletedStaysDeleted() async {
+        let d = Desk3()
+        await d.draws("A frog", Desk3.step("frog")); await d.draws("A cup", Desk3.step("cup"))
+        func seen() -> [String] { d.center.page.layers.map(\.name).sorted() }
+        // While the next answer is being written, in the middle of its step.
+        d.center.ask("Add a hat")
+        await d.asked(3)
+        // Its first stroke is there, the second one still comes.
+        let stroke = #"{"k":"b","p":[600,100,700,200],"f":"rect","c":"red"}"#, begun = #"{"page":0,"title":"","name":"hat","say":"","draw":["# + stroke
+        d.ai.write(Desk3.head + begun + ",")
+        await until3("the hat is begun") { seen().contains("hat") }
+        guard let frog = d.center.page.layers.first(where: { $0.name == "frog" }) else { Issue.record("no frog"); return }
+        d.center.removeLayer(frog.id)
+        #expect(seen() == ["cup", "hat"])
+        d.ai.write(stroke.replacingOccurrences(of: "600", with: "620") + "]}" + Desk3.tail)
+        d.ai.finish()
+        await until3("written") { d.ai.open == 0 && d.center.page.steps.last?.name == "hat" }
+        try? await Task.sleep(for: .milliseconds(60))
+        let page = d.center.page
+        #expect(page.layers.map(\.name).sorted() == ["cup", "hat"] && page.glued().layers.allSatisfy { $0.name != "frog" })
+        let own = page.steps.firstIndex { $0.name == "frog" }.map { i in Set(page.steps[..<i].flatMap(\.sketch).count..<page.steps[...i].flatMap(\.sketch).count) } ?? []
+        #expect(!own.isEmpty && page.pieces.allSatisfy { if case .line(let n) = $0 { !own.contains(n) } else { true } })
+        // More of it, from an answer that knew it still, does not bring it back.
+        var more = page
+        var ear = page.steps.first { $0.name == "frog" }!; ear.id = 900; ear.on = frog.id.step; more.steps.append(ear)
+        #expect(more.layers.allSatisfy { $0.name != "frog" })
+        // Saved and opened again, and taken back.
+        let read = try! JSONDecoder().decode(BoardPage.self, from: JSONEncoder().encode(page))
+        #expect(read == page && read.layers.count == 2)
+        d.center.undo()
+        #expect(seen().contains("frog"))
+    }
+    /// Everything inside the border takes hold of a thing, also where one sees through it.
+    @Test func aThingIsHeldAnywhereInsideItsBorder() {
+        func step(_ id: Int, _ name: String, _ s: PadItem.Shape) -> Step { Step(id: id, name: name, sketch: [PadItem(shape: s, text: "", color: .blue, isQuiet: false)]) }
+        // An outline only, open in the middle, with a small ball inside, before a meadow.
+        let ring = (0..<24).map { let a = Double($0) / 24 * 2 * .pi; return CGPoint(x: 0.4 + 0.15 * cos(a), y: 0.25 + 0.15 * sin(a)) }
+        let page = BoardPage(steps: [step(1, "meadow", .box(CGRect(x: 0, y: 0.2, width: 1, height: 0.4), round: false)), step(2, "ring", .line(ring + [ring[0]], tip: false, closed: false, smooth: false)), step(3, "ball", .box(CGRect(x: 0.42, y: 0.27, width: 0.04, height: 0.04), round: true))])
+        let hole = CGPoint(x: 0.36, y: 0.22), corner = CGPoint(x: 0.262, y: 0.112), ball = CGPoint(x: 0.44, y: 0.29), grass = CGPoint(x: 0.8, y: 0.4)
+        #expect(page.layer(at: hole) == .step(1) && page.thing(at: hole) == .step(2) && page.thing(at: corner) == .step(2))
+        #expect(page.thing(at: ball) == .step(3) && page.thing(at: grass) == .step(1) && page.thing(at: CGPoint(x: 0.7, y: 0.1)) == nil)
+        // The border lies a little outside.
+        #expect(page.thing(at: CGPoint(x: 0.245, y: 0.15)) == nil && page.thing(at: CGPoint(x: 0.245, y: 0.15), margin: 0.01) == .step(2))
+        // What is picked is dragged from anywhere in it, also from under something else; a picked meadow keeps nothing from being taken.
+        #expect(page.handle(at: ball, picked: .step(2)) == .step(2) && page.handle(at: ball, picked: nil) == .step(3) && page.handle(at: ball, picked: .step(1)) == .step(3))
+        #expect(page.handle(at: grass, picked: .step(2)) == .step(1))
+    }
+    /// The name grows with its thing, between a least size and the one in the settings, and stays on the page.
+    @Test func theNameGrowsWithItsThing() {
+        func size(_ w: Double, _ h: Double, _ name: String = "Apple", most: Double = 56) -> Double { ThingName.size(name, on: CGSize(width: w, height: h), from: 25, to: most) }
+        #expect(size(60, 50) == 25 && size(1000, 600) == 56 && size(1000, 600, most: 90) == 90 && size(1000, 600, most: 25) == 25)
+        #expect(size(250, 250) > 30 && size(250, 250) < size(330, 330))
+        #expect(ThingName.size("Apple", on: CGSize(width: 60, height: 50), from: 14, to: 44) == 14)
+        // A long name over something narrow does not run far beyond it.
+        #expect(size(90, 600, "A very long name") == 25)
+        for (top, high) in [(5.0, 640.0), (5, 300), (300, 200), (560, 80)] { for s in [25.0, 56, 120] {
+            let y = top + ThingName.place(s, top: top, height: high, room: 650)
+            #expect(y > s * 0.5 && y < 650 - s * 0.5, "\(top) \(high) \(s)")
+            // No room above: at its bottom, never in its head.
+            if top < s { #expect(y > top + high * 0.75 || high < s * 3, "\(top) \(high) \(s)") }
+        } }
+    }
     @Test func aTreeGrowsUpFromTheGround() throws {
         var page = BoardPage(steps: [Step(id: 1, name: "tree", sketch: [PadItem(shape: .box(CGRect(x: 0.4, y: 0.4, width: 0.05, height: 0.1), round: false), text: "", color: .green, isQuiet: false)])])
         page.grow(.step(1), 3)
@@ -47,7 +135,7 @@ import Testing
         let told = HandPrompt.told(spot, on: BoardPage(), number: 1, seen: nil)
         #expect(told.contains("NEVER the colour of a thing") && told.contains("with the blue chalk") && told.contains("with the yellow chalk"))
         // The rainbow is generated also when all else is polished.
-        #expect(told.contains(HandPrompt.reference) && told.contains("For what the rainbow chalk drew: " + HandPrompt.generate))
+        #expect(told.contains(HandPrompt.reference) && told.contains("For this place: " + HandPrompt.generate))
     }
     @Test func oldBoardsOpenAndInkIsKept() throws {
         let old = try JSONDecoder().decode(BoardPage.self, from: JSONEncoder().encode(BoardPage()))
@@ -78,6 +166,24 @@ import Testing
         #expect(right.maxX > area.maxX - 40 && abs(right.midY - area.midY) < 1)
         // Dragged past the edge, it stays whole.
         #expect(area.contains(Tray.box(Tray.slots(Tray.Look(moved: CGPoint(x: 900, y: -2000)), in: area)).insetBy(dx: 0.5, dy: 0.5)))
+    }
+    /// In an art only the thing itself is drawn: its backgrounds, names and details would cover what others draw at the same moment.
+    @Test func inAnArtOnlyWhatWasDrawnIsMade() {
+        let drawn = Spot(lines: [HandLine(ink: .blue, points: [CGPoint(x: 0.2, y: 0.2), CGPoint(x: 0.3, y: 0.4)])])
+        #expect(HandPrompt.told(drawn, on: BoardPage(), number: 1, seen: nil, isArt: true).contains(HandPrompt.alone))
+        #expect(!HandPrompt.told(drawn, on: BoardPage(), number: 1, seen: nil).contains(HandPrompt.alone))
+        #expect(!HandPrompt.told(Spot(rings: [[CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.3, y: 0.1), CGPoint(x: 0.2, y: 0.3)]]), on: BoardPage(), number: 1, seen: nil, isArt: true).contains(HandPrompt.alone))
+    }
+    /// Every art shows the guide with figures it drew itself, with faces.
+    @Test func everyArtHasItsOwnFiguresInTheGuide() throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "Resources/Guide/guide-arts.json"), all = try JSONDecoder().decode([String: BoardPage].self, from: Data(contentsOf: file))
+        for style in DrawingStyle.arts { for name in ["cat", "dog", "kid", "friend"] {
+            let page = try #require(all["\(style.rawValue).\(name)"], "\(style) \(name)")
+            #expect(page.steps.flatMap(\.sketch).contains { $0.face?.kind == .eyes }, "\(style) \(name)")
+        } }
+    }
+    @Test func paintedLooksAndOilKeepTheChalkAway() {
+        #expect(DrawingStyle.allCases.filter { !$0.takesHand } .sorted { $0.rawValue < $1.rawValue } == [.oil, .painted])
     }
     /// From a small old display to a very large one.
     @Test func theTrayFitsEveryScreen() {
@@ -238,6 +344,42 @@ import Testing
         h.begin(); h.pickUp(); h.tray.take(.eraser); h.pickUp()
         #expect(h.tool == .eraser)
     }
+    /// The chalk used last comes again, also after the app was closed; after the eraser it is the blue one.
+    @Test func theLastChalkComesAgain() {
+        let d = Desk3(), (h, _) = hand(d)
+        var kept = HandInk.blue
+        h.lastInk = { kept }; h.keepInk = { kept = $0 }
+        for (took, next) in [(Tray.Tool.chalk(.red), HandInk.red), (.chalk(.rainbow), .rainbow), (.eraser, .blue), (.chalk(.green), .green)] {
+            h.begin(); h.pickUp(); h.tray.take(took); h.lift()
+            h.begin(); h.pickUp()
+            #expect(h.tool == .chalk(next))
+            h.lift()
+            #expect(kept == next)
+        }
+        #expect(Preferences(saved: try! JSONEncoder().encode({ var p = Preferences(); p.lastInk = .red; return p }())).lastInk == .red)
+    }
+    /// Drawn anew, a drawing says where and nothing else: none of its points reaches the AI.
+    @Test func generatedItIsOnlyAPlace() {
+        let snake = HandLine(ink: .red, points: (0..<30).map { CGPoint(x: 0.3 + Double($0) * 0.0111, y: 0.3 + 0.0533 * sin(Double($0) / 3)) })
+        func told(_ mode: HandMode, _ words: String) -> String { HandPrompt.told(Spot(lines: [snake], mode: mode), on: BoardPage(), number: 1, seen: CGRect(x: 0, y: 0, width: 1, height: 0.6), words: words) }
+        let points = "[300,300", anew = told(.generate, "a cat")
+        #expect(told(.reference, "a cat").contains(points) && !anew.contains(points) && anew.contains("a PLACE around [461,") && anew.contains(HandPrompt.generate) && !anew.contains(HandPrompt.look))
+        // When nobody says what it is, it is looked at once.
+        for words in ["", "make it real", "这个变成真的"] { #expect(told(.generate, words).contains(HandPrompt.look) && !told(.generate, words).contains(points), "\(words)") }
+        for words in ["a cat", "this is my dog", "put a banana here", "一只猫"] { #expect(HandShape.saysWhat(words), "\(words)") }
+    }
+    /// Polished, a drawing is a sketch: the AI hears what is where and how large, and not every dent of a hurried hand.
+    @Test func aSketchIsToldRoughly() {
+        let ball = HandLine(ink: .blue, points: (0..<40).map { let a = Double($0) / 40 * 2 * .pi, r = 0.08 + 0.02 * sin(a * 3); return CGPoint(x: 0.6 + r * cos(a), y: 0.4 + r * sin(a)) })
+        let arm = HandLine(ink: .blue, points: (0..<30).map { CGPoint(x: 0.2 + Double($0) * 0.006, y: 0.3 + 0.003 * sin(Double($0))) })
+        let told = HandPrompt.told(Spot(lines: [arm, ball]), on: BoardPage(), number: 1, seen: CGRect(x: 0, y: 0, width: 1, height: 0.6), words: "he plays basketball")
+        #expect(told.contains("a closed shape in [") && !told.contains(HandPrompt.asIs) && told.contains("a line about [200,300,") && told.contains(HandPrompt.reference))
+        let line = told.split(separator: "\n").first { $0.contains("blue chalk") } ?? ""
+        #expect(line.filter { $0 == "," }.count < 30, "\(line)")
+        // As is: every bend of it, and the words that were there before.
+        let exact = HandPrompt.told(Spot(lines: [arm, ball], mode: .asIs), on: BoardPage(), number: 1, seen: CGRect(x: 0, y: 0, width: 1, height: 0.6), words: "he plays basketball")
+        #expect(exact.contains(HandPrompt.asIs) && !exact.contains(HandPrompt.reference) && exact.filter { $0 == "," }.count > told.filter { $0 == "," }.count)
+    }
     @Test func withThePointerEverythingIsAnOrdinaryRequest() {
         let d = Desk3(), (h, _) = hand(d)
         h.mode = { .asIs }
@@ -389,13 +531,143 @@ import Testing
     private func stroke(_ h: Hand, _ x: Double, _ ink: HandInk = .red) { h.tray.take(.chalk(ink)); h.press(CGPoint(x: x, y: 200)); h.drag(CGPoint(x: x + 60, y: 260)); h.drag(CGPoint(x: x + 100, y: 200)); h.release() }
     private func ring(_ h: Hand, _ x: Double, _ y: Double, with tool: Tray.Tool? = .eraser) { h.tray.take(tool); for k in 0...70 { let a = Double(k) / 66 * 2 * .pi; h.move(to: CGPoint(x: x + 80 * cos(a), y: y + 80 * sin(a))) } }
 
+    /// Left as is, what was drawn from one press of the keys to its end is a thing of its own, and so is each colour of it.
+    @Test func everyColourOfAPressIsALayerOfItsOwn() {
+        let d = Desk3(), (h, _) = hand(d)
+        h.mode = { .asIs }
+        for _ in 0..<2 { h.begin(); stroke(h, 100, .red); stroke(h, 300, .blue); stroke(h, 500, .red); h.lift(); h.tray.take(nil); #expect(h.take("") == nil) }
+        #expect(d.center.page.sheets.map { $0.lines.map(\.ink) } == [[.red, .red], [.blue], [.red, .red], [.blue]])
+        #expect(d.center.page.layers.map(\.name) == ["Drawing 1", "Drawing 2", "Drawing 3", "Drawing 4"] && d.center.jobs.isEmpty)
+    }
+    /// Two lines of one press together, the next press another.
+    @Test func everyPressIsALayerOfItsOwn() throws {
+        let d = Desk3(), (h, _) = hand(d)
+        for x in [100.0, 400, 700] { h.begin(); stroke(h, x); stroke(h, x + 40); h.lift(); h.tray.take(nil); _ = h.take("") }
+        let layers = d.center.page.layers
+        #expect(layers.map(\.name) == ["Drawing 1", "Drawing 2", "Drawing 3"] && d.center.page.sheets.map(\.lines.count) == [2, 2, 2])
+        // Moved, hidden and taken away one by one.
+        let (one, two, three) = (layers[0], layers[1], layers[2]), before = d.center.page.sheets
+        d.center.moveLayer(two.id, by: CGPoint(x: 0.1, y: 0.05), scale: 2)
+        var now = d.center.page.sheets
+        #expect(now[0].lines == before[0].lines && now[2].lines == before[2].lines && now[1].lines != before[1].lines)
+        #expect(abs(d.center.page.layers[1].box.midX - two.box.midX - 0.1) < 0.002)
+        d.center.hideLayer(one.id, true)
+        #expect(Set(d.center.page.inkOnTop.map(\.onSheet)) == [try #require(two.id.ink), try #require(three.id.ink)])
+        d.center.removeLayer(three.id)
+        #expect(d.center.page.layers.map(\.id) == [one.id, two.id])
+        d.center.undo()
+        now = d.center.page.sheets
+        #expect(now.count == 3 && now[2].lines == before[2].lines)
+        // It is there again when the board is opened, and what comes next is the fourth.
+        let kept = try JSONDecoder().decode(BoardPage.self, from: JSONEncoder().encode(d.center.page))
+        #expect(kept == d.center.page)
+        h.begin(); stroke(h, 250); h.lift()
+        #expect(d.center.page.layers.last?.name == "Drawing 4")
+    }
+    /// Put behind a thing it is painted there, and no longer on top of everything.
+    @Test func aDrawingLiesBehindWhatIsBeforeIt() throws {
+        let ink = HandLine(ink: .blue, points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.5, y: 0.3)], sheet: UUID(), number: 1), id = LayerID.ink(ink.onSheet)
+        var page = BoardPage(steps: [Step(id: 1, name: "house", sketch: [PadItem(shape: .box(CGRect(x: 0.2, y: 0.1, width: 0.2, height: 0.2), round: false), text: "", color: .red, isQuiet: false)])])
+        page.ink = [ink]
+        #expect(page.layers.map(\.id) == [.step(1), id] && page.inkOnTop == [ink] && !page.pieces.contains(.ink(ink.onSheet)))
+        page.arrange(id, to: 0)
+        #expect(page.layers.map(\.id) == [id, .step(1)] && page.inkOnTop.isEmpty && page.inkBelow == [ink] && page.pieces.first == .ink(ink.onSheet))
+        page.setHidden(id, true)
+        #expect(!page.pieces.contains(.ink(ink.onSheet)) && page.inkOnTop.isEmpty)
+        // From before: all of it is one drawing.
+        page = BoardPage(); page.ink = [HandLine(ink: .red, points: ink.points), HandLine(ink: .blue, points: ink.points)]
+        #expect(page.layers.map(\.name) == ["Drawing"])
+    }
+    /// Clicked, a drawing is what is spoken of.
+    @Test func wordsAreAboutTheDrawingThatIsPicked() {
+        let d = Desk3(), (h, _) = hand(d)
+        for x in [100.0, 600] { h.begin(); stroke(h, x); h.lift(); h.tray.take(nil); _ = h.take("") }
+        let all = d.center.page.layers
+        guard all.count == 2 else { Issue.record("\(d.center.page.ink ?? [])"); return }
+        d.center.select(all[0].id)
+        #expect(d.center.testHanded("delete it"))
+        #expect(d.center.page.layers.map(\.id) == [all[1].id])
+        d.center.select(all[1].id)
+        #expect(d.center.testHanded("this is a cat") && d.center.jobs.first?.spot.lines.first?.onSheet == all[1].id.ink)
+    }
+    /// A clicked drawing is only meant by words that mean it, and it is treated as it is set.
+    @Test func otherWordsLeaveThePickedDrawingAlone() {
+        let d = Desk3(), (h, _) = hand(d)
+        for (x, ink) in [(100.0, HandInk.red), (600, .blue)] { h.begin(); stroke(h, x, ink); h.lift(); h.tray.take(nil); _ = h.take("") }
+        let all = d.center.page.layers
+        guard all.count == 2 else { Issue.record("no two drawings"); return }
+        d.center.marks = { h.take($0) }
+        d.center.select(all[0].id)
+        for words in ["remove the tree", "add a sun in the sky", "tell me a story about a dragon and his friend"] { #expect(!d.center.testHanded(words), "\(words)") }
+        #expect(d.center.page.layers.map(\.id) == all.map(\.id) && d.center.jobs.isEmpty)
+        // The clicked one, and not what was drawn last.
+        d.center.handMode = { .asIs }
+        #expect(d.center.testHanded("this is my brother") && d.center.jobs.first?.spot.mode == .asIs && d.center.jobs.first?.spot.lines.map(\.ink) == [.red])
+        #expect(d.center.testHanded("delete it"))
+        #expect(d.center.page.layers.map(\.id) == [all[1].id] && d.center.jobs.isEmpty, "and nothing is made of it any more")
+    }
+    /// Which drawing lies on which is seen, also between two of them, and a film does not lose one that lies below something.
+    @Test func drawingsLieAsTheirLayersDo() throws {
+        func line(_ n: Int) -> HandLine { HandLine(ink: .blue, points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.5, y: 0.3)], sheet: UUID(), number: n) }
+        let a = line(1), b = line(2)
+        var page = BoardPage(steps: [Step(id: 1, name: "house", sketch: [PadItem(shape: .box(CGRect(x: 0.2, y: 0.1, width: 0.2, height: 0.2), round: false), text: "", color: .red, isQuiet: false)])])
+        page.ink = [a, b]
+        page.arrange(.ink(a.onSheet), to: 2)
+        #expect(page.inkOnTop == [b, a])
+        page.arrange(.ink(a.onSheet), to: 0)
+        #expect(page.inkOnTop == [b] && page.inkBelow == [a])
+        page.play([], turns: false, calm: true)
+        if let before = page.beforeFilm { #expect(before.inkOnTop.count + before.inkBelow.count == 2) }
+    }
     @Test func aRingWaitsForItsWordsWhileTheMicrophoneIsOpen() {
         let d = Desk3(), (h, wait) = hand(d)
         h.begin(); h.isFree = true
         ring(h, 300, 300)
-        wait(9)
-        #expect(h.rings.count == 1 && h.hasMarks && !h.isSilent && h.take("") == nil && h.rings.count == 1)
+        wait(2)
+        #expect(h.rings.count == 1 && h.hasMarks && !h.isSilent)
         #expect(h.take("make it bigger")?.rings.count == 1 && h.rings.isEmpty)
+    }
+    /// Circled with the eraser it goes, also when nobody says a word: when the keys are let go, or after a while with the microphone open.
+    @Test func whatIsCircledInSilenceGoes() {
+        func thing(_ id: Int, _ name: String, _ r: CGRect) -> Step { Step(id: id, name: name, sketch: [PadItem(shape: .box(r, round: false), text: "", color: .green, isQuiet: false)]) }
+        for isFree in [false, true] {
+            let d = Desk3(), (h, wait) = hand(d)
+            d.center.change("draw") { $0.pages[0].steps = [thing(1, "meadow", CGRect(x: 0, y: 0.4, width: 1, height: 0.2)), thing(2, "banana", CGRect(x: 0.25, y: 0.26, width: 0.1, height: 0.08)), thing(3, "cat", CGRect(x: 0.7, y: 0.2, width: 0.1, height: 0.1))] }
+            h.begin(); h.isFree = isFree
+            stroke(h, 600, .blue)
+            ring(h, 300, 300)
+            if isFree { wait(5); #expect(h.isSilent) } else { h.lift() }
+            guard let spot = h.take("") else { Issue.record("nothing is meant"); continue }
+            #expect(spot.rings.count == 1 && spot.lines.map(\.ink) == [.blue] && h.rings.isEmpty)
+            d.center.point("", spot)
+            #expect(d.center.page.layers.map(\.name).sorted() == ["Drawing 1", "cat", "meadow"])
+            #expect(d.center.jobs.map(\.spot.rings.count) == [0])
+            d.center.stop()
+            // Round an empty place nothing goes, not even the meadow.
+            ring(h, 300, 480)
+            d.center.point("", Spot(rings: [[CGPoint(x: 0.4, y: 0.5), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.5, y: 0.58), CGPoint(x: 0.4, y: 0.58)]]))
+            #expect(d.center.page.layers.count == 3 && d.center.jobs.isEmpty && d.center.notice?.contains("nothing") == true)
+            d.center.undo()
+        }
+    }
+    /// Nothing was drawn, or only a dot by chance: what is said is made anew, whichever chalk is in the hand.
+    @Test func withoutADrawingEveryChalkGenerates() {
+        let d = Desk3(), (h, _) = hand(d)
+        h.begin(); h.pickUp()
+        #expect(h.take("banana") == nil && h.take("make the banana bigger") == nil)
+        h.press(CGPoint(x: 400, y: 300)); h.drag(CGPoint(x: 404, y: 302)); h.release()
+        #expect(h.take("banana")?.mode == .generate)
+        stroke(h, 300, .green)
+        #expect(h.take("a snake")?.mode == .reference)
+    }
+    /// The circle need not be closed.
+    @Test func anOpenCircleCountsWhenTheKeysAreLetGo() {
+        let d = Desk3(), (h, _) = hand(d)
+        h.begin(); h.tray.take(.eraser)
+        for k in 0...48 { let a = Double(k) / 66 * 2 * .pi; h.move(to: CGPoint(x: 300 + 80 * cos(a), y: 300 + 80 * sin(a))) }
+        #expect(h.rings.isEmpty)
+        h.lift()
+        #expect(h.take("")?.rings.count == 1)
     }
     @Test func theHandGoesAlongWhenThePageIsTurned() {
         let d = Desk3(), (h, wait) = hand(d)

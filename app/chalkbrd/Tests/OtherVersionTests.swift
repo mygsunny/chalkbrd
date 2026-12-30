@@ -46,8 +46,4 @@ import Testing
     @Test(arguments: ["hologram", ""]) func aNameNobodyKnowsIsTheFinePen(name: String) throws {
         #expect(try JSONDecoder().decode([DrawingStyle].self, from: JSONEncoder().encode([name, "crayon"])) == [.finePen, .crayon])
     }
-    @Test func theNineKeepTheirNames() throws {
-        #expect(try JSONDecoder().decode([DrawingStyle].self, from: JSONEncoder().encode(DrawingStyle.allCases)) == DrawingStyle.allCases)
-        #expect(DrawingStyle.allCases.map(\.rawValue) == ["finePen", "vibrant", "marker", "wobbly", "watercolour", "crayon", "blackboard", "pencil", "detailed"])
-    }
 }

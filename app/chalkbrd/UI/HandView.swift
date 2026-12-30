@@ -20,6 +20,16 @@ struct InkLines: View {
         }
         return d.withUnsafeMutableBytes { CGContext(data: $0.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage() }
     }()
+    private static var tinted: [PaperTone: CGImage] = [:]
+    /// The same specks in the colour of the paper, to lay over a stroke that is this wide.
+    static func specks(_ paper: PaperTone, wide: CGFloat) -> ImagePaint? {
+        if tinted[paper] == nil, let grain, let c = CGContext(data: nil, width: grain.width, height: grain.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            let all = CGRect(x: 0, y: 0, width: grain.width, height: grain.height), s = paper.shade
+            c.draw(grain, in: all); c.setBlendMode(.sourceIn); c.setFillColor(red: s.r / 255, green: s.g / 255, blue: s.b / 255, alpha: 1); c.fill(all)
+            tinted[paper] = c.makeImage()
+        }
+        return tinted[paper].map { ImagePaint(image: Image(decorative: $0, scale: 1), scale: max(0.35, wide / 13)) }
+    }
     static let rainbow: [Shade] = [Shade(236, 92, 84), Shade(247, 150, 66), Shade(250, 212, 84), Shade(108, 190, 106), Shade(74, 150, 232), Shade(150, 104, 212)]
     static func color(_ ink: HandInk, _ paper: PaperTone) -> Color {
         var item = PadItem(shape: .line([.zero, .zero], tip: false, closed: false, smooth: true), text: "", color: ink.color, isQuiet: ink == .gray)
@@ -54,12 +64,14 @@ struct InkLines: View {
 struct InkLayer: View {
     let studio: Studio, page: BoardPage, paper: PaperTone, width: CGFloat
     var body: some View {
-        let jobs = studio.center.jobs.filter { $0.page == page.id }, busy = Set(jobs.flatMap { $0.spot.lines.map(\.root) }), ink = page.ink ?? []
+        let jobs = studio.center.jobs.filter { $0.page == page.id }, busy = Set(jobs.flatMap { $0.spot.lines.map(\.root) })
         ZStack(alignment: .topLeading) {
-            InkLines(lines: ink.filter { !busy.contains($0.root) }, paper: paper, width: width)
+            // Each on its own, so that one can be dragged.
+            let all = studio.center.seen(page).inkOnTop, top = all.filter { !busy.contains($0.root) }
+            ForEach(top.reduce(into: [UUID]()) { if !$0.contains($1.onSheet) { $0.append($1.onSheet) } }, id: \.self) { s in InkLines(lines: top.filter { $0.onSheet == s }, paper: paper, width: width).modifier(Held(center: studio.center, id: .ink(s), width: width)) }
             ForEach(jobs) { j in
                 ZStack(alignment: .topLeading) {
-                    InkLines(lines: ink.filter { l in j.spot.lines.contains { $0.root == l.root } }, paper: paper, width: width)
+                    InkLines(lines: all.filter { l in j.spot.lines.contains { $0.root == l.root } }, paper: paper, width: width)
                     if !j.hasDrawn { Rings(rings: j.spot.rings, ways: j.spot.ways, width: width) }
                 }.modifier(Breathes()).transition(.opacity)
             }
@@ -276,20 +288,26 @@ struct Glow: NSViewRepresentable {
 /// What becomes of a drawing by hand, above the bar where one looks while drawing.
 struct ModeBar: View {
     let studio: Studio
+    @Namespace private var bubble
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         let now = studio.preferences.value.handMode
         HStack(spacing: 2) {
             ForEach(HandMode.allCases, id: \.self) { m in
                 Button { studio.preferences.value.handMode = m } label: {
-                    Text(m.title).font(.system(size: 13, weight: m == now ? .semibold : .medium)).foregroundStyle(m == now ? Color.white : .white.opacity(0.72)).padding(.horizontal, 15).padding(.vertical, 6)
-                        .background { if m == now { Capsule().fill(Color.accentColor) } }.contentShape(.capsule)
+                    // As wide as when it is chosen, so that nothing moves but the bubble.
+                    Text(m.title).font(.system(size: 13, weight: .semibold)).hidden().overlay { Text(m.title).font(.system(size: 13, weight: m == now ? .semibold : .medium)).fixedSize().foregroundStyle(m == now ? Color.white : .white.opacity(0.72)) }
+                        .padding(.horizontal, 15).padding(.vertical, 6).matchedGeometryEffect(id: m, in: bubble).contentShape(.capsule)
                 }
                 .buttonStyle(.plain).help(m.detail).accessibilityAddTraits(m == now ? .isSelected : []).accessibilityIdentifier("hand.mode.\(m.rawValue)")
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { studio.hand.modes[m] = $0 }
             }
         }
+        // One bubble that slides from one to the other.
+        .background { Capsule().fill(Color.accentColor).matchedGeometryEffect(id: now, in: bubble, isSource: false) }
+        .animation(still ? nil : .spring(duration: 0.34, bounce: 0.18), value: now)
         .padding(4).background(.regularMaterial, in: .capsule).overlay { Capsule().strokeBorder(.white.opacity(0.14)) }.shadow(color: .black.opacity(0.25), radius: 10, y: 3)
-        .environment(\.colorScheme, .dark).animation(.easeOut(duration: 0.15), value: now)
+        .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain).accessibilityLabel("What you draw is kept as it is, polished, or generated")
     }
 }

@@ -13,6 +13,8 @@ public struct CodexConfiguration: Sendable {
     public var interruptGrace: Duration = .seconds(5)
     /// Waits before each automatic restart after a crash.
     public var restartDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8)]
+    /// For one that paints: the image tool of Codex may run, and no other.
+    public var paints = false
     public init() {}
 }
 
@@ -238,7 +240,7 @@ public actor CodexProvider: GenerationProvider, SpeechProvider {
         let key = "\(file.path) \(changed)"
         if let features, features.key == key { return features.names }
         let listing = await CodexInstallation.listFeatures(executable: executable, environment: environment, timeout: configuration.requestTimeout)
-        let names = CodexInstallation.featuresToDisable(listing: listing)
+        let names = CodexInstallation.featuresToDisable(listing: listing).filter { !configuration.paints || !CodexInstallation.paintingFeatures.contains($0) }
         if !listing.isEmpty { features = (key, names) }
         return names
     }
@@ -665,6 +667,7 @@ public actor CodexProvider: GenerationProvider, SpeechProvider {
                     job.thinking = true
                     job.output.yield(.waiting(.thinking))
                 }
+            case "imageGeneration" where configuration.paints: job.output.yield(.waiting(.thinking))
             case let type? where Self.toolItems.contains(type):
                 // Every tool is switched off, so this should not happen. If it does, nothing more may run.
                 stop(job, ProviderError(.toolUse, detail: type))
@@ -673,6 +676,7 @@ public actor CodexProvider: GenerationProvider, SpeechProvider {
         case "item/agentMessage/delta":
             if let delta = params["delta"]?.string, Self.rank(job.phases[itemID]) >= job.answer?.rank ?? 0 { write(delta, itemID, job) }
         case "item/completed":
+            if configuration.paints, let item, item["type"]?.string == "imageGeneration" { return painted(item, job) }
             // Some tools are only reported once they are done.
             if let type = item?["type"]?.string, Self.toolItems.contains(type) { return stop(job, ProviderError(.toolUse, detail: type)) }
             guard let item, item["type"]?.string == "agentMessage", let text = item["text"]?.string else { return }
@@ -702,6 +706,22 @@ public actor CodexProvider: GenerationProvider, SpeechProvider {
         case "turn/completed": end(params["turn"] ?? [:], job)
         default: break
         }
+    }
+
+    /// The picture comes with the event. Codex keeps another copy in its own folder, which is not needed: it may show somebody's face.
+    private func painted(_ item: JSON, _ job: Job) {
+        let path = item["savedPath"]?.string
+        let data = item["result"]?.string.flatMap { $0.isEmpty ? nil : Data(base64Encoded: $0) } ?? path.flatMap { try? Data(contentsOf: URL(filePath: $0)) }
+        if let path { Self.forget(path) }
+        guard let data, !data.isEmpty else { job.failure = ProviderError(.declined, detail: "imageGeneration \(item["status"]?.string ?? "")"); return }
+        job.output.yield(.picture(data))
+    }
+    /// Only the very file that was made just now, in the folder for such files, and that folder when nothing else is in it.
+    static func forget(_ path: String) {
+        let file = URL(filePath: path).standardizedFileURL, folder = file.deletingLastPathComponent()
+        guard folder.deletingLastPathComponent().lastPathComponent == "generated_images", ["png", "jpg", "jpeg", "webp"].contains(file.pathExtension.lowercased()) else { return }
+        try? FileManager.default.removeItem(at: file)
+        if (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? FileManager.default.removeItem(at: folder) }
     }
 
     /// Codex reports totals for the thread; the caller wants this request only.

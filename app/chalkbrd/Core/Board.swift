@@ -7,6 +7,8 @@ nonisolated struct Step: Codable, Equatable, Identifiable {
     var id: Int
     var name = "", say = ""
     var sketch: [PadItem] = []
+    /// The scene of a storyboard it belongs to.
+    var tile: Int?
     /// The step whose thing it adds to. Nil: it is a thing of its own.
     var on: Int?
     /// How it moves by itself, and which way it looks.
@@ -17,7 +19,39 @@ nonisolated struct Step: Codable, Equatable, Identifiable {
     var shade: Double?
     /// Of a thing: who has it in the hand.
     var held: Grasp?
+    /// The chalk it was made of.
+    var drawn: Original?
     var isSeated: Bool { sketch.contains { $0.seated?.rest.isSeated == true } }
+}
+
+/// One scene of a storyboard: which tiles of the page it takes, counted from 1, three across and two down.
+nonisolated struct Tile: Codable, Equatable, Identifiable {
+    var id: Int
+    var column: Int, row: Int, across = 1, down = 1
+    /// A scene at night is dark in its own tile, and the page around it stays as it is.
+    var paper: PaperTone?
+    static let columns = 3, rows = 2, gap = 0.015, edge = 0.02
+    /// The whole grid lies below the title.
+    private static var cell: CGSize { CGSize(width: (1 - 2 * edge - Double(columns - 1) * gap) / Double(columns), height: (Pad.height - Pad.head - 0.012 - edge - Double(rows - 1) * gap) / Double(rows)) }
+    static func box(_ column: Int, _ row: Int, _ across: Int = 1, _ down: Int = 1) -> CGRect {
+        CGRect(x: edge + Double(column - 1) * (cell.width + gap), y: Pad.head + 0.012 + Double(row - 1) * (cell.height + gap), width: Double(across) * cell.width + Double(across - 1) * gap, height: Double(down) * cell.height + Double(down - 1) * gap)
+    }
+    var box: CGRect { Self.box(column, row, across, down) }
+    var cells: Set<Int> { Set((row..<row + down).flatMap { r in (column..<column + across).map { (r - 1) * Self.columns + $0 } }) }
+    var at: [Int] { [column, row, across, down] }
+    /// What was asked for, kept on the grid. Nil when it is no place at all.
+    init?(id: Int, _ at: [Int]) {
+        guard at.count == 4, at.allSatisfy({ $0 > 0 }), at[0] <= Self.columns, at[1] <= Self.rows else { return nil }
+        (self.id, column, row, across, down, paper) = (id, at[0], at[1], min(at[2], Self.columns + 1 - at[0]), min(at[3], Self.rows + 1 - at[1]), nil)
+    }
+    /// The place nearest to what was wanted that nothing lies on: the same size elsewhere, or else smaller. Nil when the page is full.
+    static func free(_ wanted: Tile, beside others: [Tile]) -> Tile? {
+        let taken = others.filter { $0.id != wanted.id }.reduce(into: Set<Int>()) { $0.formUnion($1.cells) }
+        if taken.isDisjoint(with: wanted.cells) { return wanted }
+        let sizes = [(wanted.across, wanted.down), (wanted.across, 1), (1, wanted.down), (1, 1)]
+        for (a, d) in sizes { for r in 1...(rows + 1 - d) { for c in 1...(columns + 1 - a) { if let t = Tile(id: wanted.id, [c, r, a, d]), taken.isDisjoint(with: t.cells) { return t } } } }
+        return nil
+    }
 }
 
 /// A picture somebody put on a page. The file lies beside the board; only where it is on the page is kept here.
@@ -29,6 +63,10 @@ nonisolated struct Photo: Codable, Equatable, Identifiable {
     var words = ""
     /// Of a copy on a later page: the photo it shows. The file is there once.
     var of: UUID?
+    /// A painted page: it is the page, and no print that lies on it.
+    var isPage: Bool?
+    /// How far it is turned around its middle, clockwise, in radians, and whether it is seen in a mirror.
+    var turn: Double?, isFlipped: Bool?
     var file: UUID { of ?? id }
     /// Smaller than this it could not be taken hold of.
     static let least = 0.06
@@ -58,28 +96,64 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
     var id = UUID()
     var title = ""
     var steps: [Step] = [], photos: [Photo] = []
+    /// A storyboard: the page is a grid, and each scene takes one tile or more. Nil: one large picture.
+    var tiles: [Tile]?
+    var isStoryboard: Bool { tiles != nil }
     /// What the page is made of as long as nothing drawn on it says otherwise. Nil: the cream paper.
     var base: PaperTone?
+    /// The page that shows what can be done. It is there as long as nothing of one's own is, and is never kept.
+    var isDemo: Bool?
+    /// It has nothing on it, and shows what can be done: which instructions these are. Never kept.
+    var guide: String?
     /// What lies behind what, from the back, when somebody has put it so; and what is not shown.
     var order: [LayerID]?, hidden: Set<LayerID>?
+    /// What somebody took away. It is kept with the page and not among the strokes: there it had to wait for the pen, and an answer that was written just then put the thing back.
+    var gone: Set<LayerID>?
+    /// Each step of it is named, as what lies close together is glued to one thing while it moves.
+    func isGone(_ s: Step) -> Bool { gone.map { $0.contains(.step(s.id)) || $0.contains(.step(root(s))) } ?? false }
+    /// Things of which the chalk is seen that they were made of.
+    var asDrawn: Set<LayerID>?
+    /// How far things are turned from how they were first drawn, clockwise, in radians.
+    var tilts: [LayerID: Double]?
     /// What happened on it last.
     var film: Film?
+    /// It was painted as a picture that lives.
+    var painted: Painted?
     /// What somebody drew on it by hand and nothing was made of yet.
     var ink: [HandLine]?
     var items: [PadItem] { steps.flatMap(\.sketch) }
-    var isEmpty: Bool { steps.allSatisfy { $0.sketch.isEmpty } && photos.isEmpty && ink == nil }
+    var isEmpty: Bool { isGuide || steps.allSatisfy { $0.sketch.isEmpty } && photos.isEmpty && ink == nil }
     /// Something on it was not wiped off.
-    var isSeen: Bool { !photos.isEmpty || ink != nil || lines.contains { !$0.isEmpty } }
+    var isSeen: Bool { !isGuide && (!photos.isEmpty || ink != nil || lines.contains { !$0.isEmpty }) }
     /// The paper of the page itself; a style may bring another.
     var paper: PaperTone { Pad.paper(items, base: base) }
+    /// The paper below each step, by its number, where that is not the paper of the page.
+    func papers(_ style: DrawingStyle) -> [Int: PaperTone] {
+        guard style.paper == nil, let tiles, tiles.contains(where: { $0.paper != nil }) else { return [:] }
+        let dark = Dictionary(uniqueKeysWithValues: tiles.compactMap { t in t.paper.map { (t.id, $0) } })
+        return Dictionary(steps.compactMap { s in s.tile.flatMap { dark[$0] }.map { (s.id, $0) } }) { $1 }
+    }
+    /// Scenes that everything was wiped off have no tile any more. `keeping`: the one that is being drawn on.
+    mutating func freeTiles(keeping id: Int?) {
+        guard tiles != nil else { return }
+        let lines = lines, used = Set(steps.indices.filter { !lines[$0].isEmpty }.compactMap { steps[$0].tile })
+        tiles?.removeAll { $0.id != id && !used.contains($0.id) }
+    }
+    /// The tile a filled shape of a scene is cut to: a sky or a floor that runs a little over the edge. What goes over it by far is meant to.
+    func cut(_ item: PadItem, tile id: Int?) -> CGRect? {
+        guard let id, item.isArea || { if case .many = item.shape { true } else { false } }(), let box = tiles?.first(where: { $0.id == id })?.box else { return nil }
+        let b = item.bounds, over = max(box.minX - b.minX, box.minY - b.minY, b.maxX - box.maxX, b.maxY - box.maxY)
+        return over > -0.01 && over < 0.045 ? box : nil
+    }
     /// The same page as one of its own.
-    var copy: BoardPage { var out = self; out.id = UUID(); return out }
+    var copy: BoardPage { var out = bare; (out.id, out.isDemo) = (UUID(), nil); return out }
 
     /// The numbers of the lines of each step that are still there. What was moved or recoloured stays with the step that drew it.
     var lines: [[Int]] {
         let items = items, gone = Pad.replaced(items), layers = Pad.layers(items), owner = steps.enumerated().flatMap { i, s in s.sketch.map { _ in i } }
         var out = steps.map { _ in [Int]() }
         for i in items.indices.sorted(by: { (layers[$0], $0) < (layers[$1], $1) }) where gone[i] == nil && !items[i].isEraser { out[owner[layers[i]]].append(i) }
+        if gone != nil { for i in steps.indices where isGone(steps[i]) { out[i] = [] } }
         return out
     }
     private func box(_ lines: [Int], _ items: [PadItem]) -> CGRect { lines.dropFirst().reduce(items[lines[0]].bounds) { $0.union(items[$1].bounds) } }
@@ -89,19 +163,27 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
     static let longest = 9_000
     /// The page that is drawn on: every step with its number, its name and where it is, and its lines, numbered as the page counts them.
     /// `photoWords`: the words on its photos may go along.
-    @MainActor func told(_ number: Int, photoWords: Bool = true) -> String {
+    /// `isWhole`: of a page with hundreds of lines each thing is told of as a whole, and only simple ones line by line. A line that is not told of would be guessed at.
+    @MainActor func told(_ number: Int, photoWords: Bool = true, isWhole: Bool = false) -> String {
+        if isWhole { return told(number, most: Int.max, photoWords, isWhole: true) }
         // A very full page is told with fewer plain lines, never without a step.
         var out = ""
         for most in [Int.max, 10, 4, 0] { out = told(number, most: most, photoWords); if out.count <= Self.longest { break } }
         return out
     }
-    @MainActor private func told(_ number: Int, most: Int, _ photoWords: Bool) -> String {
+    @MainActor private func told(_ number: Int, most: Int, _ photoWords: Bool, isWhole: Bool = false) -> String {
         let items = items
         var out = ["PAGE \(number) \"\(title)\"\(paper == .night ? " on NIGHT paper" : ""):" + (isEmpty ? " empty" : "")]
         for p in photos { out.append(Self.told(p, words: photoWords)) }
+        if let tiles {
+            let free = (1...Tile.rows).flatMap { r in (1...Tile.columns).map { ($0, r) } }.filter { c, r in !tiles.contains { $0.cells.contains((r - 1) * Tile.columns + c) } }
+            out.append("STORYBOARD. " + (tiles.isEmpty ? "No tile is used yet." : tiles.map { "TILE \($0.id)\($0.paper == .night ? " (NIGHT)" : "") takes \($0.at) in \(PadItem.corners($0.box))" }.joined(separator: "; ") + ".") + " FREE: " + (free.isEmpty ? "none" : free.map { "[\($0.0),\($0.1)] in \(PadItem.corners(Tile.box($0.0, $0.1)))" }.joined(separator: ", ")) + ".")
+        }
         for (i, lines) in lines.enumerated() where !lines.isEmpty {
-            let inks = lines.map { items[$0].ink }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-            out.append("STEP \(i + 1) \"\(steps[i].name)\"\(steps[i].faces.map { $0 == .front ? "" : " facing \($0.rawValue)" } ?? "")\(steps[i].tone.map { " voice \($0.rawValue)" } ?? "")\(steps[i].alive.map { $0 == .still ? "" : " live \($0.rawValue)" } ?? "")\(steps[i].isSeated ? " sitting" : "")\(steps[i].held.flatMap { h in steps.firstIndex { $0.id == h.by } }.map { " held by step \($0 + 1)" } ?? "") \(Self.ranges(lines)) in \(PadItem.corners(box(lines, items))) \(inks.joined(separator: ", ")):")
+            let isPlain = isWhole && (lines.count > 12 || lines.contains { items[$0].limb != nil })
+            let inks = lines.map { isPlain ? items[$0].hue : items[$0].ink }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            out.append("STEP \(i + 1) \"\(steps[i].name)\"\(steps[i].tile.map { " of TILE \($0)" } ?? "")\(steps[i].faces.map { $0 == .front ? "" : " facing \($0.rawValue)" } ?? "")\(steps[i].tone.map { " voice \($0.rawValue)" } ?? "")\(steps[i].alive.map { $0 == .still ? "" : " live \($0.rawValue)" } ?? "")\(steps[i].isSeated ? " sitting" : "")\(steps[i].held.flatMap { h in steps.firstIndex { $0.id == h.by } }.map { " held by step \($0 + 1)" } ?? "")\(isPlain ? "" : " " + Self.ranges(lines)) in \(PadItem.corners(box(lines, items))) \(inks.prefix(isPlain ? 6 : 99).joined(separator: ", "))\(isPlain ? ". Changed only as a whole" : ":")")
+            if isPlain { continue }
             var left = most, more = 0
             for n in lines {
                 guard let line = items[n].described else { continue }
@@ -112,7 +194,7 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
             if more > 0 { out.append("and \(more) more lines") }
         }
         // From the back to the front, when that is not simply the order of the steps.
-        if order != nil || hidden != nil { out.append("LAYERS from back to front: " + layers.map { l in (l.id.step.flatMap { s in steps.firstIndex { $0.id == s } }.map { "step \($0 + 1)" } ?? "photo") + (l.isHidden ? " (hidden)" : "") }.joined(separator: ", ")) }
+        if order != nil || hidden != nil { out.append("LAYERS from back to front: " + layers.filter { $0.id.ink == nil }.map { l in (l.id.step.flatMap { s in steps.firstIndex { $0.id == s } }.map { "step \($0 + 1)" } ?? "photo") + (l.isHidden ? " (hidden)" : "") }.joined(separator: ", ")) }
         return out.joined(separator: "\n")
     }
     /// A page that is not drawn on: what is on it, so that it can be carried over.
@@ -120,7 +202,7 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
         let items = items, names = lines.enumerated().filter { !$0.element.isEmpty }.map { "\($0.offset + 1) \"\(steps[$0.offset].name)\" \(PadItem.corners(box($0.element, items)))" }
         return "PAGE \(number) \"\(title)\": " + (photos.map { Self.told($0, words: false) } + (names.isEmpty ? [] : ["steps " + names.joined(separator: ", ")])).joined(separator: "; ") + (isEmpty ? "empty" : "")
     }
-    private static func told(_ p: Photo, words: Bool) -> String { "REFERENCE PHOTO in \(PadItem.corners(p.box))" + (!words || p.words.isEmpty ? "" : ", words on it: \(p.words.prefix(300))") }
+    private static func told(_ p: Photo, words: Bool) -> String { "REFERENCE PHOTO in \(PadItem.corners(p.box))" + (!words || p.words.isEmpty ? "" : ", words on it: \(p.words.prefix(300))") + (p.turn.map { ", turned \(Int(($0 * 180 / .pi).rounded())) degrees clockwise" } ?? "") }
     /// "#4-#11, #20".
     static func ranges(_ numbers: [Int]) -> String {
         var runs: [(Int, Int)] = []
@@ -208,6 +290,7 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
                 if old.isChart { return false }
                 guard change.by == nil else { return true }
                 if case .text = old.shape { return false }
+                if let tint = change.tint { return old.paint?.tint != tint }
                 return old.color != change.color || old.isQuiet != change.isQuiet || (old.strong == true) != (change.strong && old.isArea)
             }
             guard let first = lines.first else { continue }
@@ -223,6 +306,10 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
             func made(_ old: PadItem, _ number: Int) -> PadItem {
                 var copy = old.copy(of: number, by: by)
                 if by == nil { (copy.color, copy.isQuiet, copy.strong, copy.moved) = (change.color, change.isQuiet, change.strong && copy.isArea ? true : nil, nil) }
+                if by == nil, let tint = change.tint { let to = Shade(hex: tint), was = old.paint
+                    // What ran from one colour to another still does, by as much. Not where the art has a few fixed colours.
+                    let second = was?.name.hasPrefix("#") == true ? was?.other.map { o -> Int in let a = Shade(hex: was!.tint), b = Shade(hex: o); func on(_ x: Double) -> Int { Int(min(255, max(0, x))) }; return on(to.r + b.r - a.r) << 16 | on(to.g + b.g - a.g) << 8 | on(to.b + b.b - a.b) } : nil
+                    copy.paint = Paint(tint: tint, name: change.tintName, other: second, manner: old.paint?.manner, size: old.paint?.size); copy.color = Paint.chalk(tint) }
                 return copy
             }
             // What this very step has moved already is changed where it is: the two are one change to the eye.
@@ -240,6 +327,32 @@ nonisolated struct BoardPage: Codable, Equatable, Identifiable {
             out += others.map { made(now[$0.number], $0.number) }
         }
         return out
+    }
+    static func way(from old: CGRect, to: CGRect) -> (CGPoint) -> CGPoint {
+        let k = min(to.width / max(0.001, old.width), to.height / max(0.001, old.height)), near = 0.013
+        return { p in
+            var q = CGPoint(x: to.midX + (p.x - old.midX) * k, y: to.midY + (p.y - old.midY) * k)
+            if abs(p.x - old.minX) < near { q.x = to.minX } else if abs(p.x - old.maxX) < near { q.x = to.maxX }
+            if abs(p.y - old.minY) < near { q.y = to.minY } else if abs(p.y - old.maxY) < near { q.y = to.maxY }
+            return q
+        }
+    }
+    /// All that is drawn of a scene, where it goes when the scene takes other tiles: as large as fits there, in the same proportions.
+    /// What reached to an edge of the old tile, such as the sky or the ground, reaches to that edge of the new one.
+    func laid(_ tile: Tile, from old: CGRect) -> [PadItem] {
+        let items = items, gone = Pad.replaced(items), own = steps.flatMap { s in s.sketch.map { _ in s.tile == tile.id } }, layers = Pad.layers(items), to = tile.box
+        // By who drew it first: what another scene has recoloured still belongs here.
+        let lines = items.indices.filter { own[layers[$0]] && gone[$0] == nil && !items[$0].isEraser }
+        guard !lines.isEmpty, old.width > 0, old.height > 0 else { return [] }
+        let k = min(to.width / old.width, to.height / old.height), way = Self.way(from: old, to: to)
+        var wipe = PadItem(shape: .line([.zero, .zero], tip: false, closed: false, smooth: false), text: "", color: nil, isQuiet: false)
+        wipe.erases = lines
+        return [wipe] + lines.map { n in
+            var new = items[n].mapped(k, way)
+            let (a, b) = (items[n].bounds, new.bounds)
+            (new.replaces, new.moved, new.grown) = (n, CGPoint(x: b.midX - a.midX, y: b.midY - a.midY), k)
+            return new
+        }
     }
     /// Steps of this page as they look now, to be drawn on another one. All of it stays on that page.
     func carried(_ numbers: [Int], by: CGPoint, scale: Double) -> [PadItem] {
@@ -264,17 +377,24 @@ nonisolated struct Board: Codable, Equatable, Identifiable {
     var title = "", topic = ""
     var style = DrawingStyle.finePen
     var pages = [BoardPage()]
+    /// The picture whose style and characters it goes on with.
+    var likeness: Likeness?
+    /// Characters, things and places that were painted once and are used again.
+    var stock: Stock?
     /// All that was asked and told, in order. What was taken back with Undo is not told to the AI again.
     struct Said: Codable, Equatable { var text: String, isBack = false }
     var said: [Said] = []
 
-    var isEmpty: Bool { pages.allSatisfy(\.isEmpty) }
+    var isEmpty: Bool { pages.allSatisfy { $0.isEmpty || $0.isDemo == true } }
+    /// Only what is one's own: no demo, and empty pages without the instructions.
+    var withoutDemo: Board { guard hasDemo else { return self }; var out = self; out.pages.removeAll { $0.isDemo == true }; for i in out.pages.indices where out.pages[i].isGuide { out.pages[i] = out.pages[i].bare }; return out }
+    var hasDemo: Bool { pages.contains { $0.isDemo == true || $0.isGuide } }
     subscript(id: UUID) -> BoardPage? {
         get { pages.first { $0.id == id } }
         set { if let new = newValue, let i = pages.firstIndex(where: { $0.id == id }) { pages[i] = new } }
     }
     func index(_ id: UUID) -> Int? { pages.firstIndex { $0.id == id } }
-    var highest: Int { pages.flatMap(\.steps).map(\.id).max() ?? 0 }
+    var highest: Int { max(0, pages.flatMap(\.steps).map(\.id).max() ?? 0) }
     /// All that can be looked for.
     var words: String {
         var all = [title, topic]
@@ -302,13 +422,34 @@ nonisolated struct Board: Codable, Equatable, Identifiable {
             var place: [Int: Int] = [:], at = 0, new = 0
             var starts: [Int: Int] = [:]
             for s in out.pages[i].steps { starts[s.id] = new; new += s.sketch.count }
+            // A scene comes back with its tile. Its number, or its place, may be another scene's by now.
+            var numbers: [Int: Int] = [:], moves: [Int: (from: CGRect, to: Tile)] = [:], homeless: Set<Int> = []
+            for tile in page.tiles ?? [] where !(known?.tiles ?? []).contains(where: { $0.id == tile.id }) {
+                let taken = out.pages[i].tiles ?? [], number = taken.contains { $0.id == tile.id } ? (taken + (page.tiles ?? [])).map(\.id).max()! + 1 : tile.id
+                var wanted = tile
+                wanted.id = number
+                guard var place = Tile.free(wanted, beside: taken) else { homeless.insert(tile.id); continue }
+                (place.paper, numbers[tile.id]) = (tile.paper, number)
+                if place.at != tile.at { moves[tile.id] = (tile.box, place) }
+                out.pages[i].tiles?.append(place)
+            }
+            // A scene that was there and had grown.
+            for tile in page.tiles ?? [] { if let old = known?.tiles?.first(where: { $0.id == tile.id }), old.at != tile.at, let k = out.pages[i].tiles?.firstIndex(where: { $0.id == tile.id }), out.pages[i].tiles?[k].at == old.at { if Tile.free(tile, beside: out.pages[i].tiles ?? [])?.at == tile.at { out.pages[i].tiles?[k] = tile } } }
+            if !homeless.isEmpty {
+                // No room for it here: it goes on a page of its own behind this one.
+                var own = BoardPage(title: page.title, tiles: (page.tiles ?? []).filter { homeless.contains($0.id) })
+                own.steps = page.steps.filter { $0.tile.map(homeless.contains) == true && !there.contains($0.id) && !knownSteps.contains($0.id) }.map { s in var s = s; s.sketch = s.sketch.filter { !$0.isEraser }.map { var l = $0; (l.replaces, l.moved, l.grown) = (nil, nil, nil); return l }; return s }
+                if !own.isEmpty { out.pages.insert(own, at: i + 1) }
+            }
             for s in page.steps {
                 for k in s.sketch.indices {
                     if let start = starts[s.id] { place[at] = start + k } else if !knownSteps.contains(s.id) { place[at] = new; new += 1 }
                     at += 1
                 }
-                guard !there.contains(s.id), !knownSteps.contains(s.id) else { continue }
+                guard !there.contains(s.id), !knownSteps.contains(s.id), s.tile.map(homeless.contains) != true else { continue }
                 var s = s
+                if let tile = s.tile, let move = moves[tile] { s.sketch = s.sketch.map { $0.isEraser ? $0 : $0.mapped(min(move.to.box.width / move.from.width, move.to.box.height / move.from.height), keepsTrace: true, BoardPage.way(from: move.from, to: move.to.box)) } }
+                if let tile = s.tile { s.tile = numbers[tile] ?? tile }
                 for k in s.sketch.indices {
                     s.sketch[k].erases = s.sketch[k].erases?.compactMap { place[$0] }
                     s.sketch[k].replaces = s.sketch[k].replaces.flatMap { place[$0] }
@@ -353,6 +494,15 @@ nonisolated struct History: Codable, Equatable {
         if past.count > Self.most { past.removeFirst(past.count - Self.most) }
     }
     mutating func clearFuture() { future = [] }
+    /// What was tried out on the demo page is nothing to be taken back. `now`: the board without it.
+    var hasDemo: Bool { past.contains { $0.before.hasDemo } || future.contains { $0.before.hasDemo || $0.after?.hasDemo == true } }
+    mutating func forgetDemo(now: Board) {
+        func same(_ a: Board, _ b: Board) -> Bool { a.pages == b.pages && a.style == b.style }
+        let all = past.map { var e = $0; e.before = e.before.withoutDemo; e.after = e.after.map(\.withoutDemo); return e }
+        past = all.indices.filter { i in !all[i].before.pages.isEmpty && !same(all[i].before, i + 1 < all.count ? all[i + 1].before : now) }.map { all[$0] }
+        future = future.map { var e = $0; e.before = e.before.withoutDemo; e.after = e.after.map(\.withoutDemo); return e }.filter { e in e.after.map { !same(e.before, $0) } ?? true }
+    }
+
     /// An answer goes on after somebody changed something by hand: taking that back must not take what was drawn since with it.
     /// `owners`: which change each step belongs to. What a later one has drawn itself is not there before it.
     mutating func absorb(_ page: BoardPage, at index: Int, since group: Int, owners: [Int: Int] = [:], order: Bool = false) {
@@ -360,7 +510,7 @@ nonisolated struct History: Codable, Equatable {
         let whole = page
         for i in past.indices where i > first {
             let since = past[i].group, page = whole.without(Set(whole.steps.map(\.id).filter { id in owners[id].map { $0 >= since && $0 != group } == true }))
-            if var old = past[i].before[page.id] { (old.steps, old.title) = (page.steps, page.title); if order { old.order = page.order }; past[i].before[page.id] = old }
+            if var old = past[i].before[page.id] { (old.steps, old.title) = (page.steps, page.title); if order { old.order = page.order }; if old.isStoryboard == page.isStoryboard { old.tiles = page.tiles }; past[i].before[page.id] = old }
             else { var new = page; new.photos = []; past[i].before.pages.insert(new, at: min(index, past[i].before.pages.count)) }
         }
     }
@@ -371,7 +521,7 @@ nonisolated struct History: Codable, Equatable {
         for i in past.indices where i > first {
             for k in past[i].before.pages.indices {
                 past[i].before.pages[k] = past[i].before.pages[k].without(steps)
-                if let page = now[past[i].before.pages[k].id] { past[i].before.pages[k].title = page.title }
+                if let page = now[past[i].before.pages[k].id], page.isStoryboard == past[i].before.pages[k].isStoryboard { past[i].before.pages[k].title = page.title; past[i].before.pages[k].tiles = page.tiles }
             }
             let left = past[i].before.pages.filter { !$0.isEmpty || known.contains($0.id) || now[$0.id] != nil }
             if !left.isEmpty { past[i].before.pages = left }
@@ -388,7 +538,7 @@ nonisolated struct History: Codable, Equatable {
         for i in past.indices where i > first { past[i].before[page]?.lay(lines) }
     }
     /// The last change came to nothing.
-    mutating func forget(_ group: Int, ifSame board: Board) { if let last = past.last, last.group == group, last.before.pages == board.pages, last.before.style == board.style { past.removeLast() } }
+    mutating func forget(_ group: Int, ifSame board: Board) { if let last = past.last, last.group == group, last.before.pages == (last.before.hasDemo ? board : board.withoutDemo).pages, last.before.style == board.style { past.removeLast() } }
     mutating func undo(_ now: Board) -> Board? {
         guard var last = past.popLast() else { return nil }
         last.after = now
